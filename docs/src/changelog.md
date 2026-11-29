@@ -4,6 +4,20 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.3] — 2026-11-29 {#v0-41-3}
+
+### Fixed {#v0-41-3-fixed}
+
+- **`.docx` ingest silently dropped every file with the `office` extra
+  installed.** MarkItDown >=0.1.9 pre-processes `word/document.xml` with
+  BeautifulSoup, which strips the `w:` namespace prefixes, so mammoth
+  then cannot find `w:body` and the conversion fails for any .docx. The
+  office parser now retries a failed MarkItDown .docx conversion directly
+  through mammoth (markdown for the page text; its HTML output for table
+  structure), and reports the parser honestly as `mammoth` in the
+  document meta. The fallback is .docx-only; a genuinely corrupt .docx
+  still warns-and-skips with the original error.
+
 ## [0.41.2] — 2026-11-28 {#v0-41-2}
 
 ### Fixed {#v0-41-2-fixed}

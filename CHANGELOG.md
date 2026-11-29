@@ -5,6 +5,30 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.41.3] - 2026-11-29
+
+### Fixed
+
+- **`.docx` ingest silently dropped every file with the `office` extra
+  installed.** MarkItDown >=0.1.9 pre-processes `word/document.xml` with
+  BeautifulSoup (`features="xml"`), which strips the `w:` namespace
+  prefixes from every element, so mammoth then cannot find `w:body` and
+  the conversion fails with "Could not find the body element" — for any
+  .docx, including files mammoth converts fine on its own (verified
+  against markitdown 0.1.9 / mammoth 1.13.0 / beautifulsoup4 4.15.0).
+  `parse_file` swallowed the failure as a graceful skip, so `okfsmith
+  ingest` of a .docx produced zero pages with only a warning. The office
+  parser now retries a failed MarkItDown .docx conversion directly
+  through mammoth (markdown for the page text; its HTML output for the
+  table structure, since mammoth's markdown flattens tables to plain
+  paragraphs), and reports the parser honestly as `mammoth` in the
+  document meta. The fallback is .docx-only: other types still skip
+  cleanly on converter failure, and a genuinely corrupt .docx still
+  warns-and-skips with the original error. The previously failing
+  `test_docx_heading_and_table` now passes, plus five new regression
+  tests pin the fallback, the HTML table extraction, and the
+  corrupt-file path.
+
 ## [0.41.2] - 2026-11-28
 
 ### Fixed

@@ -11,6 +11,14 @@ Special cases handled here instead of plain MarkItDown:
   * XLSX -> one Page per sheet (via openpyxl, a MarkItDown extra), so sheet
     structure survives instead of one merged blob.
   * CSV  -> one Page with one table (stdlib csv module).
+  * DOCX -> when MarkItDown's own conversion fails, mammoth is tried
+    directly: MarkItDown >=0.1.9 pre-processes ``word/document.xml`` with
+    BeautifulSoup (``features="xml"``), which strips the ``w:`` namespace
+    prefixes, so mammoth then cannot find ``w:body`` and every .docx fails
+    with "Could not find the body element". Mammoth on its own reads the
+    same file fine, so the fallback keeps .docx ingest working; its HTML
+    output is used for table structure because mammoth's markdown flattens
+    tables to plain paragraphs.
   * ZIP  -> members are extracted and parsed recursively (depth 1). Text
     members (.md/.txt) use the stdlib text parser so generic zips work
     without the ``office`` extra; repeated member names are deduped
@@ -31,9 +39,11 @@ if TYPE_CHECKING:
     from . import Page, ParsedDocument
 
 import csv
+import io
 import logging
 import tempfile
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 from .ziputil import safe_extract
@@ -223,12 +233,140 @@ def _parse_with_markitdown(path: Path) -> ParsedDocument:
     from . import ParsedDocument
 
     md = _markitdown()
-    result = md.convert(str(path))
+    try:
+        result = md.convert(str(path))
+    except Exception as exc:
+        # A converter failure must not silently drop a readable file: for
+        # .docx, MarkItDown >=0.1.9 breaks on its own pre-processor (see
+        # _parse_docx_with_mammoth), so retry through mammoth directly.
+        # Any other suffix, or a mammoth failure too, re-raises the
+        # original error so parse_file's graceful skip still applies.
+        if path.suffix.lower() != ".docx":
+            raise
+        log.warning(
+            "markitdown failed for %s (%s: %s); retrying with mammoth",
+            path.name,
+            type(exc).__name__,
+            exc,
+        )
+        try:
+            return _parse_docx_with_mammoth(path)
+        except Exception:
+            raise exc from None
     text = (result.text_content or "").strip()
     page = _page_from_markdown(1, text)
     return ParsedDocument(
         pages=[page],
         meta={"source": str(path), "tier": "TIER1_LOCAL", "parser": "markitdown"},
+    )
+
+
+class _TableParser(HTMLParser):
+    """Collect outermost ``<table>`` elements as lists of cell-text rows.
+
+    Cell text accumulates across nested inline tags (mammoth wraps cell
+    content in ``<p>``); nested tables are ignored rather than merged into
+    the outer row. Never raises on malformed HTML.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tables: list[list[list[str]]] = []
+        self._depth = 0
+        self._table: list[list[str]] | None = None
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "table":
+            self._depth += 1
+            if self._depth == 1:
+                self._table = []
+        elif self._depth == 1 and tag == "tr" and self._table is not None:
+            self._row = []
+        elif (
+            self._depth == 1
+            and tag in ("td", "th")
+            and self._row is not None
+        ):
+            self._cell = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "table":
+            if self._depth == 1 and self._table is not None:
+                self.tables.append(self._table)
+                self._table = None
+            self._depth = max(0, self._depth - 1)
+        elif self._depth == 1 and tag == "tr" and self._table is not None:
+            if self._row is not None:
+                self._table.append(self._row)
+            self._row = None
+        elif (
+            self._depth == 1
+            and tag in ("td", "th")
+            and self._row is not None
+        ):
+            if self._cell is not None:
+                self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif self._depth == 1 and tag in ("p", "br", "div", "li"):
+            # Block boundaries inside a cell separate runs ("Ada" + "Lovelace"
+            # from two <p>s); the join at cell close collapses the space.
+            if self._cell is not None:
+                self._cell.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._depth == 1 and self._cell is not None:
+            self._cell.append(data)
+
+
+def html_tables(html: str) -> list[list[list[str]]]:
+    """Extract tables from an HTML fragment (see :class:`_TableParser`)."""
+    parser = _TableParser()
+    try:
+        parser.feed(html or "")
+        parser.close()
+    except Exception:
+        return []
+    return [t for t in parser.tables if t]
+
+
+def _parse_docx_with_mammoth(path: Path) -> ParsedDocument:
+    """Parse a .docx directly with mammoth (MarkItDown fallback).
+
+    MarkItDown >=0.1.9 pre-processes ``word/document.xml`` with
+    BeautifulSoup (``features="xml"``), which strips the ``w:`` namespace
+    prefixes from every element; mammoth then cannot find ``w:body`` and
+    raises ``ValueError: Could not find the body element`` for any .docx
+    — including files mammoth converts fine on its own (verified against
+    markitdown 0.1.9 / mammoth 1.13.0 / beautifulsoup4 4.15.0). The page
+    text comes from mammoth's markdown; tables come from its HTML output,
+    because mammoth's markdown flattens tables to plain paragraphs.
+    """
+    from . import ParsedDocument
+
+    try:
+        import mammoth
+    except ImportError as exc:
+        raise RuntimeError(
+            "mammoth is not installed; install okfsmith with the office "
+            'extra (`pip install "okfsmith[office]"`) to parse this file type'
+        ) from exc
+    data = path.read_bytes()
+    md_text = mammoth.convert_to_markdown(io.BytesIO(data)).value
+    html = mammoth.convert_to_html(io.BytesIO(data)).value
+    page = _page_from_markdown(1, md_text)
+    tables = html_tables(html)
+    if tables:
+        page.tables = tables
+    return ParsedDocument(
+        pages=[page],
+        meta={
+            "source": str(path),
+            "tier": "TIER1_LOCAL",
+            "parser": "mammoth",
+            "note": "markitdown conversion failed; parsed with mammoth directly",
+        },
     )
 
 
@@ -247,4 +385,4 @@ def parse_office(path: str | Path, _depth: int = 0) -> ParsedDocument:
     return _parse_with_markitdown(p)
 
 
-__all__ = ["parse_office", "markdown_tables"]
+__all__ = ["parse_office", "markdown_tables", "html_tables"]

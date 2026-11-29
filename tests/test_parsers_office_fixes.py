@@ -7,16 +7,29 @@ Covers:
 - H6: nested zips recurse to depth 1, per the module docstring's promise;
 - L18: repeated member names are deduped deterministically, and symlink
   members are skipped instead of ingesting their raw target text.
+- 0.41.3: a .docx MarkItDown failure falls back to mammoth directly —
+  MarkItDown >=0.1.9 pre-processes word/document.xml with BeautifulSoup,
+  which strips the ``w:`` prefixes, so every .docx fails with "Could not
+  find the body element" even though mammoth reads the same file fine.
 """
 
+import importlib.util
 import io
 import logging
 import stat
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from okfsmith.parsers import parse_file
-from okfsmith.parsers.office import parse_office
+from okfsmith.parsers.office import html_tables, parse_office
+from tests._helpers import write_docx
+
+requires_office = pytest.mark.skipif(
+    importlib.util.find_spec("markitdown") is None,
+    reason="office extra not installed",
+)
 
 
 def _make_zip(path: Path, members: dict) -> Path:
@@ -147,3 +160,97 @@ def test_symlink_member_not_ingested_as_content(tmp_path: Path, caplog):
     assert not any("/etc/passwd" in t for t in texts)
     assert not any("evil.txt" in t for t in texts)
     assert any("symlink" in r.message for r in caplog.records)
+
+
+# ------------------------------------------------- 0.41.3: docx mammoth fallback ------
+
+
+def test_html_tables_extracts_cells():
+    """Header cells, nested <p> wrappers, whitespace collapse, multi-table."""
+    html = (
+        "<table><tr><th> Task </th><th>Owner</th></tr>"
+        "<tr><td><p>Design</p></td><td><p>Ada</p><p>Lovelace</p></td></tr></table>"
+        "<p>between</p>"
+        "<table><tr><td>  spaced   out  </td></tr></table>"
+    )
+    assert html_tables(html) == [
+        [["Task", "Owner"], ["Design", "Ada Lovelace"]],
+        [["spaced out"]],
+    ]
+    assert html_tables("") == []
+    assert html_tables("<p>no tables here</p>") == []
+
+
+def test_html_tables_ignores_nested_table():
+    """A table nested inside a cell must not merge into the outer row."""
+    html = (
+        "<table><tr><td>outer</td><td>"
+        "<table><tr><td>inner</td></tr></table>"
+        "</td></tr></table>"
+    )
+    assert html_tables(html) == [[["outer", ""]]]
+
+
+@requires_office
+def test_docx_markitdown_failure_falls_back_to_mammoth(tmp_path: Path, monkeypatch):
+    """A MarkItDown .docx failure retries through mammoth directly.
+
+    Pins the fallback independently of the installed MarkItDown version:
+    force its convert() to raise exactly like the >=0.1.9 pre-processor
+    does ("Could not find the body element"), and the same file must
+    still parse — heading in the text, table rows structured, parser
+    honestly reported as mammoth.
+    """
+    from markitdown import MarkItDown
+
+    docx = write_docx(
+        tmp_path / "notes.docx",
+        "Project Notes",
+        ["Kickoff went well. " * 30],
+        table=[["Task", "Owner"], ["Design", "Ada"]],
+    )
+
+    def _boom(self, *args, **kwargs):
+        raise ValueError(
+            "Could not find the body element: are you sure this is a docx file?"
+        )
+
+    monkeypatch.setattr(MarkItDown, "convert", _boom)
+    doc = parse_file(docx)
+    assert len(doc.pages) == 1
+    assert "Project Notes" in doc.pages[0].text
+    assert doc.pages[0].tables == [[["Task", "Owner"], ["Design", "Ada"]]]
+    assert doc.meta["parser"] == "mammoth"
+    assert "error" not in doc.meta
+
+
+@requires_office
+def test_docx_markitdown_failure_for_non_docx_still_skips(tmp_path: Path, monkeypatch):
+    """The mammoth fallback is .docx-only: other types still skip cleanly."""
+    from markitdown import MarkItDown
+
+    html = tmp_path / "page.html"
+    html.write_text("<h1>Hello</h1><p>world</p>", encoding="utf-8")
+
+    def _boom(self, *args, **kwargs):
+        raise RuntimeError("converter exploded")
+
+    monkeypatch.setattr(MarkItDown, "convert", _boom)
+    doc = parse_file(html)
+    assert doc.pages == []
+    assert "error" in doc.meta
+
+
+@requires_office
+def test_corrupt_docx_still_skips_gracefully(tmp_path: Path):
+    """A genuinely unreadable .docx still warns-and-skips, never crashes.
+
+    Mammoth fails on it too, so the original MarkItDown error is the one
+    reported in meta — the fallback must not mask a corrupt file as a
+    successful (empty) parse.
+    """
+    bad = tmp_path / "bad.docx"
+    bad.write_bytes(b"this is not a docx at all \x00\x01\x02")
+    doc = parse_file(bad)
+    assert doc.pages == []
+    assert "error" in doc.meta
