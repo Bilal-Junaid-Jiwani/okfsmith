@@ -2512,11 +2512,14 @@ class BundleTools:
 
         Without `against`, falls back to the `sync-state.json` snapshot
         (`<bundle>/.okfsmith/sync-state.json`) when one exists: added/removed
-        come from the snapshot's recorded concept ids, and "changed" marks
-        concepts whose recorded source file's current SHA-256 differs from
-        the snapshot — but only for manifest source paths inside the bundle
+        come from the snapshot's recorded concept ids (every record
+        counts, including outside-root sources — the normal case, since
+        sync records absolute source paths), and "changed" marks concepts
+        whose recorded source file's current SHA-256 differs from the
+        snapshot — but only for manifest source paths inside the bundle
         root (outside paths are untrusted bundle input: never hashed, never
-        echoed, reported with a marker instead). With neither an `against`
+        echoed, reported with a marker instead, and source changes for
+        those entries are not detected here). With neither an `against`
         directory nor a usable snapshot, returns a clean error explaining
         how to call it.
 
@@ -2799,9 +2802,16 @@ class BundleTools:
             )
         # Manifest paths are untrusted bundle input: only paths inside the
         # bundle root are hashed or echoed (bundle-relative). Outside paths
-        # are counted as untrusted and skipped with a marker — never hashed
-        # (no host-file SHA-256/existence oracle) and never echoed verbatim.
+        # are counted as untrusted and skipped for change detection —
+        # never hashed (no host-file SHA-256/existence oracle) and never
+        # echoed verbatim. But their recorded concept ids still define the
+        # snapshot: sync records absolute source paths (outside the
+        # bundle, the normal case), and dropping those ids would misreport
+        # every synced concept as added and hide every genuine removal.
+        # (Same rule as ``okfsmith.core.diff.diff_against_sync_state`` —
+        # keep the two in agreement.)
         origins: dict[str, list[tuple[str, str | None]]] = {}
+        snapshot_ids: set[str] = set()
         records = state.get("sources")
         record_count = 0
         untrusted = 0
@@ -2810,26 +2820,27 @@ class BundleTools:
             for key, record in records.items():
                 if not isinstance(record, dict):
                     continue
-                rel = _manifest_relpath(self.bundle, _decode_state_key(key))
-                if rel is None:
-                    untrusted += 1
-                    continue
-                sha = record.get("sha256")
-                sha = sha if isinstance(sha, str) else None
                 raw_concepts = record.get("concepts")
                 ids = (
                     [str(cid) for cid in raw_concepts]
                     if isinstance(raw_concepts, (list, tuple))
                     else []
                 )
+                snapshot_ids.update(ids)
+                rel = _manifest_relpath(self.bundle, _decode_state_key(key))
+                if rel is None:
+                    untrusted += 1
+                    continue
+                sha = record.get("sha256")
+                sha = sha if isinstance(sha, str) else None
                 for cid in ids:
                     origins.setdefault(cid, []).append((rel, sha))
         current = {c.id: c for c in self.bundle.iter_concepts()}
-        prev_ids = set(origins)
+        prev_ids = snapshot_ids
         added = sorted(set(current) - prev_ids)
         removed = sorted(prev_ids - set(current))
         changed: list[tuple[str, str, str, str]] = []
-        for cid in sorted(set(current) & prev_ids):
+        for cid in sorted(set(current) & set(origins)):
             for rel, old_sha in origins[cid]:
                 if not old_sha:
                     continue
@@ -2889,7 +2900,8 @@ class BundleTools:
             plural = "entries" if untrusted != 1 else "entry"
             notes.append(
                 f"_Skipped {untrusted} untrusted manifest {plural}: source "
-                "path outside the bundle root (not hashed)._"
+                "path outside the bundle root (not hashed, so source "
+                "changes for those entries are not detected here)._"
             )
         title = "Bundle diff"
         return self._render_paged(

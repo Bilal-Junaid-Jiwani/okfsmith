@@ -383,6 +383,54 @@ def test_diff_against_sync_state(tmp_path: Path) -> None:
     assert str(src_a) not in out
 
 
+def test_diff_sync_state_outside_source_ids_still_count(tmp_path: Path) -> None:
+    """0.41.4: an outside source's recorded ids still define the snapshot.
+
+    Sync records absolute source paths, so a real ``sync-state.json``
+    always points outside the bundle root. Before the fix those ids were
+    dropped, so ``diff`` misreported every synced concept as Added and
+    never reported a genuine removal. The outside path itself is still
+    never hashed or echoed, and the note says change detection is
+    unavailable for it.
+    """
+    kb = tmp_path / "kb"
+    _write_bundle(
+        kb,
+        {
+            "a.md": _concept_doc("Aye", "body a\n"),
+            "b.md": _concept_doc("Bee", "body b\n"),
+        },
+    )
+    outside = tmp_path / "sources" / "note.md"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_text("host source", encoding="utf-8")
+    state_dir = kb / ".okfsmith"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "sync-state.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "sources": {
+                    str(outside): {
+                        "sha256": hashlib.sha256(b"host source").hexdigest(),
+                        "concepts": ["a", "vanished"],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = BundleTools(Bundle.load(kb)).diff()
+    assert "sync-state.json" in out
+    assert "**b**" in out  # added: in bundle, not in snapshot
+    assert "**a**" not in out  # synced, not added
+    assert "**vanished**" in out  # removed: in snapshot, not in bundle
+    assert "## Changed (0)" in out
+    assert "untrusted" in out
+    assert "not detected" in out
+    assert str(outside) not in out
+
+
 def test_diff_corrupt_sync_state_clean_error(tmp_path: Path) -> None:
     kb = tmp_path / "kb"
     _write_bundle(kb, {"a.md": _concept_doc("Aye", "body\n")})

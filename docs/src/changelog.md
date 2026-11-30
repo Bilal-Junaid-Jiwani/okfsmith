@@ -4,6 +4,28 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.4] — 2026-11-30 {#v0-41-4}
+
+### Fixed {#v0-41-4-fixed}
+
+- **`okfsmith diff` misreported every concept from a normal sync as
+  Added.** In sync-state mode the snapshot's recorded concept ids were
+  taken only from manifest entries whose source path sits inside the
+  bundle root — but `sync` records absolute source paths, which live
+  *outside* the bundle in the normal workflow, so every one of those
+  entries was dropped as "untrusted" and each synced concept came back
+  as Added, while a concept genuinely deleted from the bundle never
+  showed as Removed. The recorded ids now define the snapshot
+  regardless of where the source lives — added/removed are correct for
+  outside sources too — while the security rule is unchanged: an outside
+  path is still never hashed and never echoed. Only the "changed"
+  signal still needs the source file, so it stays limited to in-bundle
+  sources, and both surfaces now say so instead of letting "Changed
+  (0)" read as "nothing changed". Same fix in the core
+  `diff_against_sync_state` (CLI) and the MCP server's
+  `_diff_against_sync_state`, plus four regression tests (core, CLI
+  text, CLI JSON, MCP) built on a real sync-then-diff repro.
+
 ## [0.41.3] — 2026-11-29 {#v0-41-3}
 
 ### Fixed {#v0-41-3-fixed}

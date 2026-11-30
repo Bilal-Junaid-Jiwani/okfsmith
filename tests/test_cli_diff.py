@@ -242,10 +242,75 @@ def test_diff_sync_state_untrusted_outside_path(tmp_path: Path) -> None:
     )
     result = diff_against_sync_state(Bundle.load(kb))
     assert result.untrusted == 1
-    assert result.counts() == {"added": 1, "removed": 0, "changed": 0}
+    # The outside path is never hashed or echoed — and the concept it
+    # recorded is still known to the snapshot (0.41.4): "a" was synced, so
+    # it is not misreported as added; only change detection is unavailable.
+    assert result.counts() == {"added": 0, "removed": 0, "changed": 0}
     # The outside path is never echoed anywhere in the result.
     assert all(str(outside) not in (row.source or "") for row in result.changed)
     assert all(str(outside) not in (row.title or "") for row in result.added)
+
+
+def _sync_state_bundle_outside_source(tmp_path: Path) -> tuple[Path, Path]:
+    """Bundle synced from an OUTSIDE source (the normal case).
+
+    Sync records absolute source paths, so a real ``sync-state.json``
+    always points outside the bundle root. The snapshot records concepts
+    ``a`` (still in the bundle) and ``vanished`` (deleted since the sync);
+    ``b`` was added to the bundle after the sync.
+    """
+    kb = tmp_path / "kb"
+    _write_bundle(
+        kb,
+        {
+            "a.md": _concept_doc("Aye", "body a\n"),
+            "b.md": _concept_doc("Bee", "body b\n"),
+        },
+    )
+    outside = tmp_path / "sources" / "note.md"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_text("host source", encoding="utf-8")
+    state_dir = kb / ".okfsmith"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "sync-state.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "sources": {
+                    str(outside): {
+                        "sha256": hashlib.sha256(b"host source").hexdigest(),
+                        "concepts": ["a", "vanished"],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return kb, outside
+
+
+def test_diff_sync_state_outside_source_ids_still_count(tmp_path: Path) -> None:
+    """0.41.4: an outside source's recorded ids still define the snapshot.
+
+    Before the fix every concept from a normal sync (absolute outside
+    source path) was dropped from the snapshot's id set, so ``diff``
+    reported each synced concept as Added and never reported a genuine
+    removal. The outside path itself is still never hashed or echoed.
+    """
+    kb, outside = _sync_state_bundle_outside_source(tmp_path)
+    result = diff_against_sync_state(Bundle.load(kb))
+    assert result.mode == "sync-state"
+    assert result.source_records == 1
+    assert result.untrusted == 1
+    assert result.counts() == {"added": 1, "removed": 1, "changed": 0}
+    assert [row.id for row in result.added] == ["b"]
+    assert [row.id for row in result.removed] == ["vanished"]
+    assert result.removed[0].title is None
+    # No host-file hash or path leaks into any row.
+    for row in (*result.added, *result.removed, *result.changed):
+        assert str(outside) not in (row.title or "")
+        assert str(outside) not in (getattr(row, "source", None) or "")
+        assert str(outside) not in (row.sha256 or "")
 
 
 # ---------------------------------------------------------------------------
@@ -296,6 +361,41 @@ def test_cli_diff_sync_state_text(tmp_path: Path) -> None:
     assert "title/sha unavailable" in result.output
     assert "`src_a.txt`" in result.output
     assert str(kb / "src_a.txt") not in result.output
+
+
+def test_cli_diff_sync_state_outside_source_text(tmp_path: Path) -> None:
+    """0.41.4: a bundle synced from outside sources diffs honestly.
+
+    ``a`` was synced (not added), ``vanished`` was removed since the
+    sync, ``b`` is the only addition — and the note says change detection
+    is unavailable for the outside source instead of implying "Changed
+    (0)" means nothing changed. The outside path is never echoed.
+    """
+    kb, outside = _sync_state_bundle_outside_source(tmp_path)
+    result = runner.invoke(app, ["diff", str(kb)], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "sync-state.json" in result.output
+    assert "## Added (1)" in result.output and "**b**" in result.output
+    assert "**a**" not in result.output
+    assert "## Removed (1)" in result.output and "**vanished**" in result.output
+    assert "## Changed (0)" in result.output
+    assert "untrusted" in result.output
+    assert "not detected" in result.output
+    assert str(outside) not in result.output
+
+
+def test_cli_diff_sync_state_outside_source_json(tmp_path: Path) -> None:
+    kb, outside = _sync_state_bundle_outside_source(tmp_path)
+    result = runner.invoke(app, ["diff", str(kb), "--format", "json"], env=WIDE)
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["mode"] == "sync-state"
+    assert payload["counts"] == {"added": 1, "removed": 1, "changed": 0}
+    assert [row["id"] for row in payload["added"]] == ["b"]
+    assert [row["id"] for row in payload["removed"]] == ["vanished"]
+    assert payload["source_records"] == 1
+    assert payload["untrusted"] == 1
+    assert str(outside) not in result.output
 
 
 def test_cli_diff_no_snapshot_error(tmp_path: Path) -> None:

@@ -19,10 +19,17 @@ Two modes, mirroring the MCP tool:
 Trust rules (same as the MCP tool): sync-state manifest paths are
 untrusted bundle input — only paths inside the bundle root are hashed or
 echoed (bundle-relative); outside paths are counted as untrusted and
-skipped with a marker, never hashed (no host-file SHA-256/existence
-oracle) and never echoed. The ``against`` directory is pre-scanned
-(bounded file count, must contain markdown concept files) so a
-filesystem root can never trigger a full-disk walk.
+skipped for change detection, never hashed (no host-file SHA-256/existence
+oracle) and never echoed. Their recorded concept ids still count toward
+added/removed: the snapshot is the record of what the last sync produced,
+so a concept synced from an outside source (the normal case — sync
+records absolute source paths) must never be misreported as added, and a
+concept deleted from the bundle must still show as removed. Only the
+"source changed" signal is unavailable for outside sources, and the
+caller says so instead of reporting "Changed (0)" as if nothing changed.
+The ``against`` directory is pre-scanned (bounded file count, must contain
+markdown concept files) so a filesystem root can never trigger a full-disk
+walk.
 
 Temporal replay: every row carries the concept's temporal status
 (``current`` / ``superseded`` / ``expired`` / ``not_yet_valid``) evaluated
@@ -339,6 +346,14 @@ def diff_against_sync_state(
     first. ``as_of`` (``None`` = now) replays validity and supersession at
     that instant for added/changed rows; removed rows carry no temporal
     status (the snapshot records ids only).
+
+    Added/removed come from the snapshot's recorded concept ids — every
+    record counts, including untrusted outside-root entries (their ids
+    are bundle-internal, safe to use). Only the "changed" signal needs
+    the source file, so it is limited to manifest paths inside the bundle
+    root; an outside source is never hashed or echoed, and the caller
+    must say change detection is unavailable for it rather than
+    reporting an empty Changed section as "nothing changed".
     """
     moment = as_of if as_of is not None else _temporal.utcnow()
     state = _load_sync_state_raw(bundle)
@@ -353,9 +368,14 @@ def diff_against_sync_state(
         )
     # Manifest paths are untrusted bundle input: only paths inside the
     # bundle root are hashed or echoed (bundle-relative). Outside paths
-    # are counted as untrusted and skipped with a marker — never hashed
-    # (no host-file SHA-256/existence oracle) and never echoed verbatim.
+    # are counted as untrusted and skipped for change detection — never
+    # hashed (no host-file SHA-256/existence oracle) and never echoed
+    # verbatim. But their recorded concept ids still define the snapshot:
+    # sync records absolute source paths (outside the bundle, the normal
+    # case), and dropping those ids would misreport every synced concept
+    # as added and hide every genuine removal.
     origins: dict[str, list[tuple[str, str | None]]] = {}
+    snapshot_ids: set[str] = set()
     records = state.get("sources")
     record_count = 0
     untrusted = 0
@@ -364,27 +384,28 @@ def diff_against_sync_state(
         for key, record in records.items():
             if not isinstance(record, dict):
                 continue
-            rel = _manifest_relpath(bundle, _decode_state_key(key))
-            if rel is None:
-                untrusted += 1
-                continue
-            sha = record.get("sha256")
-            sha = sha if isinstance(sha, str) else None
             raw_concepts = record.get("concepts")
             ids = (
                 [str(cid) for cid in raw_concepts]
                 if isinstance(raw_concepts, (list, tuple))
                 else []
             )
+            snapshot_ids.update(ids)
+            rel = _manifest_relpath(bundle, _decode_state_key(key))
+            if rel is None:
+                untrusted += 1
+                continue
+            sha = record.get("sha256")
+            sha = sha if isinstance(sha, str) else None
             for cid in ids:
                 origins.setdefault(cid, []).append((rel, sha))
     current_map = {c.id: c for c in bundle.iter_concepts()}
     index = _temporal.SupersessionIndex.from_bundle(bundle)
-    prev_ids = set(origins)
+    prev_ids = snapshot_ids
     added = sorted(set(current_map) - prev_ids)
     removed = sorted(prev_ids - set(current_map))
     changed: list[ChangedRow] = []
-    for cid in sorted(set(current_map) & prev_ids):
+    for cid in sorted(set(current_map) & set(origins)):
         for rel, old_sha in origins[cid]:
             if not old_sha:
                 continue

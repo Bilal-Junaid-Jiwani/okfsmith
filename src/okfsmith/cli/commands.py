@@ -2058,7 +2058,9 @@ def diff(
         plural = "entries" if result.untrusted != 1 else "entry"
         notes.append(
             f"_Skipped {result.untrusted} untrusted manifest {plural}: "
-            "source path outside the bundle root (not hashed)._"
+            "source path outside the bundle root (not hashed, so source "
+            "changes for those entries are not detected here — run "
+            "`okfsmith sync --dry-run` to check them)._"
         )
     added_rows = [
         f"- **{row.id}** — {row.title} — "
