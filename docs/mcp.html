@@ -108,6 +108,8 @@
 </li>
 <li><a href="#governed-write-back">Governed write-back</a>
 </li>
+<li><a href="#skills-over-mcp">Skills over MCP</a>
+</li>
 <li><a href="#evidence-budgets">Evidence budgets</a>
 </li>
 <li><a href="#claude-desktop-config">Claude Desktop config</a>
@@ -173,6 +175,17 @@ okfsmith mcp ./kb --transport streamable-http  # streamable HTTP
 <li><code>provenance</code> with <code>billing/retries</code> — where each claim came from
 </li>
 </ol>
+<h2 id="skills-over-mcp">Skills over MCP</h2>
+<p>The server also publishes the bundled <strong>okfsmith-build</strong> skill — the init → ingest → validate → serve playbook that ships with the package — over <strong>Skills over MCP</strong> (Anthropic public beta, 24 November 2026; SEP-2640, extension <code>io.modelcontextprotocol/skills</code>). A skill is the workflow for using the server, where a tool is one operation: the skill says which tools to call, in what order, and what to do when one fails.</p>
+<ul>
+<li>The server declares the extension in <code>server/discover</code> and answers <code>skills/list</code> (the skill with its verbatim frontmatter and a complete manifest of every file with SHA-256 digest and size) and <code>skills/get</code> (one skill by its <code>SKILL.md</code> URI).
+</li>
+<li>Every skill file is readable with the ordinary <code>resources/read</code> at <code>skill://okfsmith-build/SKILL.md</code>, plus <code>references/</code> (cheatsheet, parsing tiers, MCP recipes) and <code>scripts/validate.py</code> under the same prefix.
+</li>
+<li>The skill is served in <strong>every mode</strong> — read-only default, <code>--read-only</code>, and <code>--allow-writes</code> — because the files are read-only content. It needs <code>fastmcp&gt;=4.2</code> (the <code>mcp</code> extra's floor); an older FastMCP, a missing skill directory, or an invalid bundled skill only logs a warning — the server still starts.
+</li>
+</ul>
+<p>A client needs the extension too: Claude Code &gt;= 2.1.331 on protocol 2026-07-28 or later discovers the skill at connect time and loads it on demand, so no copy of the skill into the client's own skill directory is needed. Clients without the extension see the <code>skill://</code> files as ordinary resources. The skill itself lives in the package at <code>src/okfsmith/skills/okfsmith-build/</code> (see <a href="skill.html">Agent skill pack</a>); copying it into an agent's skill directory is still the path for agents that don't speak Skills over MCP.</p>
 <h2 id="evidence-budgets">Evidence budgets</h2>
 <p>The read tools accept three evidence-budget parameters so agents get bounded evidence instead of unbounded context (the write-back tools take their own arguments — see their docstrings via <code>preview_write_concept</code>):</p>
 <div class="table-wrap"><table><thead><tr><th>Parameter</th><th>Meaning</th></tr></thead><tbody><tr><td><code>max_chunks</code></td><td>Max <strong>items</strong> (or 50-line text chunks) per response — default 10 for <code>search</code>/<code>traverse</code>, 50 elsewhere; hard cap 50. Notes (e.g. hidden-superseded counts) and <code>##</code> section headers sit outside the budget; <code>…[truncated, N more]</code> counts remaining <em>items</em> only.</td></tr><tr><td><code>max_tokens</code></td><td>Approximate output budget (chars ÷ 4). <code>None</code> (default) = unbounded; <code>0</code> = no item content; negative or unparseable values are treated as unbounded. Truncation cuts at whole-item boundaries, never mid-item, and is marked <code>…[truncated, N more]</code>.</td></tr><tr><td><code>continuation_token</code></td><td>Opaque paging cursor from a truncated response — pass it back for the next page. Tokens are result-offset cursors, not tied to a query. An invalid or out-of-range token returns a clean error, never a traceback.</td></tr></tbody></table></div>
@@ -229,6 +242,8 @@ okfsmith mcp ./kb --transport streamable-http  # streamable HTTP
 </ul>
 </li>
 <li><a href="#governed-write-back">Governed write-back</a>
+</li>
+<li><a href="#skills-over-mcp">Skills over MCP</a>
 </li>
 <li><a href="#evidence-budgets">Evidence budgets</a>
 </li>

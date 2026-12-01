@@ -97,6 +97,46 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-41-5">[0.41.5] — 2026-12-01</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-5-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-4">[0.41.4] — 2026-11-30</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-4-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-3">[0.41.3] — 2026-11-29</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-3-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-2">[0.41.2] — 2026-11-28</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-2-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-1">[0.41.1] — 2026-11-28</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-1-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-0">[0.41.0] — 2026-11-28</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-0-added">Added</a></li>
+</ul>
+</li>
+<li><a href="#v0-40-0">[0.40.0] — 2026-11-27</a>
+<ul class="toc-sub">
+<li><a href="#v0-40-0-added">Added</a></li>
+</ul>
+</li>
+<li><a href="#v0-39-0">[0.39.0] — 2026-11-26</a>
+<ul class="toc-sub">
+<li><a href="#v0-39-0-added">Added</a></li>
+</ul>
+</li>
 <li><a href="#v0-38-0">[0.38.0] — 2026-11-25</a>
 <ul class="toc-sub">
 <li><a href="#v0-38-0-added">Added</a></li>
@@ -496,7 +536,55 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-38-0">[0.38.0] — 2026-11-25</h2>
+        <h2 id="v0-41-5">[0.41.5] — 2026-12-01</h2>
+<h3 id="v0-41-5-fixed">Fixed</h3>
+<ul>
+<li><strong>The published docs site was seven releases stale.</strong> The generated site (<code>docs/*.html</code>) was last rebuilt at 0.38.0 while the sources (<code>docs/src/*.md</code>) kept moving, so the live site was wrong in user-visible ways: the changelog page stopped at 0.38.0, <code>cli.html</code> had no <code>okfsmith diff</code> section (the command shipped in 0.41.0), and <code>mcp.html</code> had no Skills over MCP section (shipped in 0.40.0) — verified against the live site. The site is rebuilt in this release (8 files: changelog, CLI reference, MCP, skill, temporality, <code>llms.txt</code>, search index, sitemap). A new CI job (<code>docs-fresh</code>) rebuilds the site on every push and fails when the committed HTML differs from a fresh build, so a source edit without a rebuild can no longer ship silently; <code>sitemap.xml</code> is excluded from the comparison because the builder stamps it with the build date. Pinned by <code>tests/test_docs_build.py</code>, which rebuilds into a temp copy and requires the committed pages to match byte for byte.
+</li>
+</ul>
+<h2 id="v0-41-4">[0.41.4] — 2026-11-30</h2>
+<h3 id="v0-41-4-fixed">Fixed</h3>
+<ul>
+<li><strong><code>okfsmith diff</code> misreported every concept from a normal sync as Added.</strong> In sync-state mode the snapshot's recorded concept ids were taken only from manifest entries whose source path sits inside the bundle root — but <code>sync</code> records absolute source paths, which live <em>outside</em> the bundle in the normal workflow, so every one of those entries was dropped as "untrusted" and each synced concept came back as Added, while a concept genuinely deleted from the bundle never showed as Removed. The recorded ids now define the snapshot regardless of where the source lives — added/removed are correct for outside sources too — while the security rule is unchanged: an outside path is still never hashed and never echoed. Only the "changed" signal still needs the source file, so it stays limited to in-bundle sources, and both surfaces now say so instead of letting "Changed (0)" read as "nothing changed". Same fix in the core <code>diff_against_sync_state</code> (CLI) and the MCP server's <code>_diff_against_sync_state</code>, plus four regression tests (core, CLI text, CLI JSON, MCP) built on a real sync-then-diff repro.
+</li>
+</ul>
+<h2 id="v0-41-3">[0.41.3] — 2026-11-29</h2>
+<h3 id="v0-41-3-fixed">Fixed</h3>
+<ul>
+<li><strong><code>.docx</code> ingest silently dropped every file with the <code>office</code> extra installed.</strong> MarkItDown &gt;=0.1.9 pre-processes <code>word/document.xml</code> with BeautifulSoup, which strips the <code>w:</code> namespace prefixes, so mammoth then cannot find <code>w:body</code> and the conversion fails for any .docx. The office parser now retries a failed MarkItDown .docx conversion directly through mammoth (markdown for the page text; its HTML output for table structure), and reports the parser honestly as <code>mammoth</code> in the document meta. The fallback is .docx-only; a genuinely corrupt .docx still warns-and-skips with the original error.
+</li>
+</ul>
+<h2 id="v0-41-2">[0.41.2] — 2026-11-28</h2>
+<h3 id="v0-41-2-fixed">Fixed</h3>
+<ul>
+<li><strong>CI red on the 0.41.1 release: <code>test_cli_diff_help</code> failed on every matrix job.</strong> The test asserted the literal <code>--help</code> flags in the raw output, but Typer forces rich color on whenever <code>GITHUB_ACTIONS</code> is set, and its <code>OptionHighlighter</code> styles <code>--against</code> as two spans (<code>-</code> + <code>-against</code>), so the literal flag never occurs in the colored output. The test now strips ANSI codes before matching (the pattern already used for colored help/error output elsewhere), and a new <code>test_cli_diff_help_forced_color</code> regression test pins the colored path in-process.
+</li>
+</ul>
+<h2 id="v0-41-1">[0.41.1] — 2026-11-28</h2>
+<h3 id="v0-41-1-fixed">Fixed</h3>
+<ul>
+<li><strong>CI red on the 0.41.0 release: website and man page still stated 0.40.0.</strong> The version bump updated <code>pyproject.toml</code>, the changelogs, README, and docs, but not the two version pins the packaging tests guard (<code>docs/site/index.html</code> "Latest release" + footer, and the <code>man/okfsmith.1</code> <code>.TH</code> header), so the packaging tests failed on every CI matrix job. Both now state 0.41.1, and the website's "KEPT CURRENT" section gains a <code>okfsmith diff</code> entry while the man page gains a <code>diff</code> command entry.
+</li>
+</ul>
+<h2 id="v0-41-0">[0.41.0] — 2026-11-28</h2>
+<h3 id="v0-41-0-added">Added</h3>
+<ul>
+<li><strong><code>okfsmith diff</code> CLI command:</strong> the added/removed/changed comparison existed only as an MCP tool — a terminal user had no way to ask "what changed since the last sync?" without an MCP client. <code>okfsmith diff ./kb --against ./kb-backup</code> diffs against another bundle directory and <code>okfsmith diff ./kb</code> diffs against the <code>sync-state.json</code> snapshot from the last sync; <code>--format json</code> adds a machine-readable form for scripts and CI. The computation lives in the new pure-core module <code>okfsmith.core.diff</code> (no FastMCP, no Typer) so the CLI and the MCP tool agree on what "changed" means: same body-SHA-256/title comparison, same temporal notes on non-current rows, same trust rules for sync-state manifest paths (outside-root paths are never hashed or echoed, only counted). Without <code>--against</code> and without a usable snapshot it exits 1 with a clean <code>error [no-snapshot]</code> and a hint, never a traceback. Pinned by tests in <code>tests/test_cli_diff.py</code>; <code>docs/src/cli.md</code> documents the command, the README CLI table and <code>llms.txt</code> list it.
+</li>
+</ul>
+<h2 id="v0-40-0">[0.40.0] — 2026-11-27</h2>
+<h3 id="v0-40-0-added">Added</h3>
+<ul>
+<li><strong>MCP server serves the bundled <code>okfsmith-build</code> skill over Skills over MCP:</strong> <code>okfsmith mcp ./kb</code> declares the <code>io.modelcontextprotocol/skills</code> extension (SEP-2640, public beta 24 November 2026) in <code>server/discover</code> and answers <code>skills/list</code> / <code>skills/get</code>, with every skill file readable via <code>resources/read</code> at <code>skill://okfsmith-build/...</code> URIs and a complete manifest of SHA-256 digests and sizes — so a client that implements the extension (Claude Code &gt;= 2.1.331, protocol 2026-07-28 or later) discovers the init-ingest-validate-serve playbook at connect time. The skill moved into the package (<code>src/okfsmith/skills/okfsmith-build/</code>) so the wheel ships it, and the MCP extra now requires <code>fastmcp&gt;=4.2</code>; an older FastMCP, a missing skill directory, or an invalid bundled skill only logs a warning — the server still starts.
+</li>
+</ul>
+<h2 id="v0-39-0">[0.39.0] — 2026-11-26</h2>
+<h3 id="v0-39-0-added">Added</h3>
+<ul>
+<li><strong>Dashboard validate and eval runs gain <code>as_of</code> temporal replay:</strong> <code>POST /api/v1/validate/runs</code> and <code>POST /api/v1/eval/runs</code> accept an optional <code>as_of</code> (ISO-8601 date or datetime) in the JSON body — the dashboard analogue of <code>validate --as-of</code> / <code>eval --as-of</code>. A validate run replays the clock-dependent warnings (W006 staleness, W020 future <code>last_verified</code>) at that instant and an eval run replays retrieval at it; each run reports the instant used as <code>as_of</code>, and an unparseable value is a <code>400 bad-as-of</code> before any job is queued.
+</li>
+</ul>
+<h2 id="v0-38-0">[0.38.0] — 2026-11-25</h2>
 <h3 id="v0-38-0-added">Added</h3>
 <ul>
 <li><strong>MCP server gains an explicit <code>--read-only</code> flag:</strong> <code>okfsmith mcp ./kb --read-only</code> selects read-only mode explicitly — only the nine read tools are registered — so the mode is pinned in the launch command instead of relying on the default. Combined with <code>--allow-writes</code> it is a clean <code>error [conflicting-flags]</code>, never a traceback, and the same contradiction raises <code>ValueError</code> from <code>build_server</code> / <code>serve</code>. The stale <code>docs/src/mcp.md</code> line claiming the flag was "not currently implemented" is corrected, and the <code>mcp</code> flag table in <code>docs/src/cli.md</code> lists the new flag.
@@ -1204,6 +1292,46 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-41-5">[0.41.5] — 2026-12-01</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-5-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-4">[0.41.4] — 2026-11-30</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-4-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-3">[0.41.3] — 2026-11-29</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-3-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-2">[0.41.2] — 2026-11-28</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-2-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-1">[0.41.1] — 2026-11-28</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-1-fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a href="#v0-41-0">[0.41.0] — 2026-11-28</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-0-added">Added</a></li>
+</ul>
+</li>
+<li><a href="#v0-40-0">[0.40.0] — 2026-11-27</a>
+<ul class="toc-sub">
+<li><a href="#v0-40-0-added">Added</a></li>
+</ul>
+</li>
+<li><a href="#v0-39-0">[0.39.0] — 2026-11-26</a>
+<ul class="toc-sub">
+<li><a href="#v0-39-0-added">Added</a></li>
+</ul>
+</li>
 <li><a href="#v0-38-0">[0.38.0] — 2026-11-25</a>
 <ul class="toc-sub">
 <li><a href="#v0-38-0-added">Added</a></li>

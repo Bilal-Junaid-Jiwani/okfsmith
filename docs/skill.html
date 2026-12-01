@@ -147,8 +147,8 @@
 </li>
 </ul>
 <h2 id="where-it-lives">Where it lives</h2>
-<p>In the okfsmith repo at <code>skills/okfsmith-build/</code>:</p>
-<pre class="codeblock" data-lang=""><code>skills/okfsmith-build/
+<p>In the okfsmith package at <code>src/okfsmith/skills/okfsmith-build/</code>:</p>
+<pre class="codeblock" data-lang=""><code>src/okfsmith/skills/okfsmith-build/
 ├── SKILL.md                  # the skill: workflow, decision table, gotchas
 ├── references/
 │   ├── okf-v02-cheatsheet.md # condensed v0.2 frontmatter/index/log/linking rules
@@ -157,6 +157,7 @@
 └── scripts/
     └── validate.py           # stdlib-only OKF §11 validator
 </code></pre>
+<aside class="admonition note"><span class="admon-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.25v3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="5" r="0.9" fill="currentColor"/></svg></span><div class="admon-body"><p class="admon-title">Note</p><p><strong>No copy needed for MCP clients that speak Skills over MCP</strong> — the <code>okfsmith mcp</code> server publishes this skill itself via the <code>io.modelcontextprotocol/skills</code> extension (<code>skills/list</code> / <code>skills/get</code>, files at <code>skill://okfsmith-build/...</code>), so a client that implements the extension (Claude Code &gt;= 2.1.331) discovers it at connect time. See <a href="mcp.html#skills-over-mcp">Skills over MCP</a>. Copying below is for agents that don't.</p></div></aside>
 <p><code>scripts/validate.py</code> is the standout: a <strong>stdlib-only validator</strong> that works even without okfsmith installed (uses <code>okfsmith.validate.check</code> when the package is present, otherwise a minimal E001–E004 check). It emits machine-readable JSON (<code>{bundle, engine, conformant, errors[], warnings[]}</code>) with exit codes 0 = conformant, 1 = errors, 2 = usage/IO failure — perfect for an agent's verification step.</p>
 <h2 id="how-agents-use-it">How agents use it</h2>
 <p>An agent with the skill installed follows this loop:</p>
@@ -186,7 +187,7 @@ okfsmith mcp ./kb
 How the skill gets into an agent depends on the agent. For Claude Code, skills
 live in `~/.claude/skills/` (personal) or `<project>/.claude/skills/`
 (project); for other agents, see their skill/plugin docs. Copy or symlink the
-whole `skills/okfsmith-build/` directory — the skill is self-contained, and
+whole `src/okfsmith/skills/okfsmith-build/` directory — the skill is self-contained, and
 `references/` is loaded one level deep on demand. Nothing needs to be
 installed on PyPI for the skill itself; the agent needs `okfsmith`
 (`pip install okfsmith`) for the `init`/`ingest`/`validate`/`mcp` commands.

@@ -4,6 +4,26 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.5] — 2026-12-01 {#v0-41-5}
+
+### Fixed {#v0-41-5-fixed}
+
+- **The published docs site was seven releases stale.** The generated
+  site (`docs/*.html`) was last rebuilt at 0.38.0 while the sources
+  (`docs/src/*.md`) kept moving, so the live site was wrong in
+  user-visible ways: the changelog page stopped at 0.38.0, `cli.html`
+  had no `okfsmith diff` section (the command shipped in 0.41.0), and
+  `mcp.html` had no Skills over MCP section (shipped in 0.40.0) —
+  verified against the live site. The site is rebuilt in this release
+  (8 files: changelog, CLI reference, MCP, skill, temporality,
+  `llms.txt`, search index, sitemap). A new CI job (`docs-fresh`)
+  rebuilds the site on every push and fails when the committed HTML
+  differs from a fresh build, so a source edit without a rebuild can no
+  longer ship silently; `sitemap.xml` is excluded from the comparison
+  because the builder stamps it with the build date. Pinned by
+  `tests/test_docs_build.py`, which rebuilds into a temp copy and
+  requires the committed pages to match byte for byte.
+
 ## [0.41.4] — 2026-11-30 {#v0-41-4}
 
 ### Fixed {#v0-41-4-fixed}

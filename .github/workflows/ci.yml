@@ -81,3 +81,23 @@ jobs:
           python-version: "3.12"
       - name: Check docs changelog completeness
         run: python3 scripts/check_docs_changelog.py
+
+  docs-fresh:
+    # Guards the staleness fixed in 0.41.5: the generated site
+    # (docs/*.html) was last rebuilt at 0.38.0 while the sources kept
+    # moving, so the live changelog stopped at 0.38.0 and cli.html/mcp.html
+    # missed whole features. Rebuilds and fails when the committed HTML
+    # differs from a fresh build. sitemap.xml is excluded from the
+    # comparison on purpose: the builder stamps every page with the build
+    # date, so it differs across days by design — any genuinely stale
+    # build still shows up in the content pages.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rebuild docs site
+        run: python3 docs/build.py
+      - name: Check generated docs are fresh
+        run: git diff --exit-code -- docs/ ':!docs/sitemap.xml'
