@@ -85,7 +85,10 @@ okfsmith search ./kb "exact phrase" -excluded term
 - **Bare terms** (`billing`, `oauth`) match after tokenizing — case is
   ignored and stemming applies.
 - **Phrases** (`"knowledge graph"`) match only when the words appear
-  *adjacent*, in order, after tokenizing.
+  *adjacent*, in order, after tokenizing — inside a single field (title,
+  description, tags, or body). A phrase never matches across a field
+  boundary, and a field's ranking weight never creates adjacency: a
+  concept titled `Graph` does not match `"graph graph"`.
 - **Exclusions** (`-deprecated`) remove any concept whose text contains
   the term.
 

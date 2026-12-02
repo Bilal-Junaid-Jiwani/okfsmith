@@ -5,6 +5,25 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.41.6] - 2026-12-02
+
+### Fixed
+
+- **Quoted-phrase search matched phrases that never occur.** The phrase
+  filter checked adjacency against the weighted token stream, where
+  fields are concatenated and repeated by weight — so `"knowledge graph"`
+  matched a concept whose title ends in "knowledge" and whose body
+  starts with "graph", and `"graph graph"` matched a concept titled
+  just "Graph" (the title is repeated ×3 in the scored stream). Phrase
+  adjacency is now checked per field against each field's own
+  unweighted tokens, so a phrase must occur adjacently inside one field
+  (id, title, description, tags, or body). The same engine powers the
+  CLI, the MCP `search` tool, and chat `/search`, so all three are fixed
+  together. Pinned by three regression tests in `tests/test_search.py`
+  (field-boundary span, weight-repetition phantom, genuine in-field
+  phrase still matches); `docs/searching.md` now states the per-field
+  rule.
+
 ## [0.41.5] - 2026-12-01
 
 ### Fixed

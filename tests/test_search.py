@@ -183,6 +183,34 @@ class TestRanking:
         assert "alpha" in ids and "beta" in ids
         assert "epsilon" not in ids  # "knowledge of the graph" is not adjacent
 
+    def test_phrase_cannot_span_field_boundary(self, tmp_path: Path):
+        bundle = Bundle(tmp_path)
+        bundle.write_concept(
+            "boundary",
+            {"title": "Deep knowledge"},
+            "graph theory basics",
+        )
+        # "knowledge" ends the title, "graph" opens the body: adjacent in
+        # the weighted token stream, but the phrase occurs in no one field.
+        assert search_bundle(bundle, '"knowledge graph"') == []
+
+    def test_phrase_cannot_come_from_weight_repetition(self, tmp_path: Path):
+        bundle = Bundle(tmp_path)
+        bundle.write_concept("single", {"title": "Graph"}, "nodes and edges")
+        # Title "Graph" is repeated x3 in the scored stream, so the old
+        # adjacency check saw "graph graph" — the title itself never has it.
+        assert search_bundle(bundle, '"graph graph"') == []
+
+    def test_phrase_in_one_field_still_matches(self, tmp_path: Path):
+        bundle = Bundle(tmp_path)
+        bundle.write_concept(
+            "desc",
+            {"title": "Unrelated", "description": "knowledge graph primer"},
+            "nothing about graphs here",
+        )
+        ids = [c.id for _, c in search_bundle(bundle, '"knowledge graph"')]
+        assert ids == ["desc"]
+
     def test_exclusion_removes_hits(self, bundle: Bundle):
         ids = [c.id for _, c in search_bundle(bundle, "graph -basics")]
         assert "alpha" not in ids

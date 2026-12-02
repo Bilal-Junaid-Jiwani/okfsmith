@@ -22,6 +22,11 @@ Design notes:
   ``log(1 + (N - df + 0.5) / (df + 0.5))``.
 - Quoted phrases are mandatory adjacency filters; exclusions (``-term``)
   remove documents containing the term. Bare terms score via BM25.
+  Phrase adjacency is checked per field (id, title, description, tags,
+  body) against each field's own unweighted tokens: a phrase must occur
+  adjacently inside one field, never across a field boundary and never
+  from a field-weight repetition (a title repeated x3 must not make
+  ``"graph graph"`` match a concept titled ``Graph``).
 - Results are sorted by score descending, ties broken by concept id, so
   ordering is deterministic across processes.
 - The inverted index is built once in :meth:`SearchIndex.from_bundle`
@@ -226,9 +231,8 @@ def parse_query(query: str) -> Query:
     return q
 
 
-def _field_tokens(concept: Concept) -> list[str]:
-    """Weighted token stream for a concept: id/title ×3, description/tags
-    ×2, body ×1."""
+def _field_texts(concept: Concept) -> list[tuple[str, int]]:
+    """``(text, weight)`` per indexed field, in ranking order."""
     fm = concept.frontmatter or {}
     tags = fm.get("tags")
     if tags is None:
@@ -239,17 +243,34 @@ def _field_tokens(concept: Concept) -> list[str]:
         # Scalar tags (``tags: 5``) are valid YAML; coerce to a
         # single-entry list rather than crashing iteration (C10).
         tags = [tags]
-    fields = (
+    return [
         (concept.id or "", 3),
         (str(fm.get("title", "") or ""), 3),
         (str(fm.get("description", "") or ""), 2),
         (" ".join(str(t) for t in tags), 2),
         (concept.body or "", 1),
-    )
+    ]
+
+
+def _field_tokens(concept: Concept) -> list[str]:
+    """Weighted token stream for a concept: id/title ×3, description/tags
+    ×2, body ×1."""
     tokens: list[str] = []
-    for text, weight in fields:
+    for text, weight in _field_texts(concept):
         tokens.extend(tokenize(text) * weight)
     return tokens
+
+
+def _field_token_lists(concept: Concept) -> list[list[str]]:
+    """Unweighted token list per field, one list per field.
+
+    Phrase matching runs against these, not the weighted stream:
+    adjacency must hold inside a single field's own text, so a phrase
+    can neither straddle a field boundary (title ending in ``knowledge``
+    + body starting with ``graph``) nor arise from a weight repetition
+    (title ``Graph`` repeated x3 must not match ``"graph graph"``).
+    """
+    return [tokenize(text) for text, _ in _field_texts(concept)]
 
 
 def _contains_phrase(tokens: list[str], phrase: list[str]) -> bool:
@@ -275,6 +296,7 @@ class SearchIndex:
     def __init__(self) -> None:
         self._concepts: list[Concept] = []
         self._tokens: list[list[str]] = []
+        self._field_token_lists: list[list[list[str]]] = []
         self._doc_lens: list[int] = []
         self._avgdl: float = 0.0
         self._postings: dict[str, dict[int, int]] = {}
@@ -289,6 +311,7 @@ class SearchIndex:
             index._concepts.append(concept)
             tokens = _field_tokens(concept)
             index._tokens.append(tokens)
+            index._field_token_lists.append(_field_token_lists(concept))
             index._doc_lens.append(len(tokens))
             counts: dict[str, int] = {}
             for tok in tokens:
@@ -337,7 +360,17 @@ class SearchIndex:
                 scores[doc_id] = scores.get(doc_id, 0.0) + idf * (tf * (_K1 + 1)) / denom
 
         for phrase in parsed.phrases:
-            for doc_id in [d for d in scores if not _contains_phrase(self._tokens[d], phrase)]:
+            # Adjacency is per field: the phrase must occur inside one
+            # field's own tokens, never across a field boundary or from
+            # a weight repetition in the scored stream.
+            for doc_id in [
+                d
+                for d in scores
+                if not any(
+                    _contains_phrase(field_tokens, phrase)
+                    for field_tokens in self._field_token_lists[d]
+                )
+            ]:
                 del scores[doc_id]
 
         ranked = sorted(

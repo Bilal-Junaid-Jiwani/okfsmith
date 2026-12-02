@@ -97,6 +97,11 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-41-6">[0.41.6] — 2026-12-02</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-6-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-41-5">[0.41.5] — 2026-12-01</a>
 <ul class="toc-sub">
 <li><a href="#v0-41-5-fixed">Fixed</a></li>
@@ -536,7 +541,13 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-41-5">[0.41.5] — 2026-12-01</h2>
+        <h2 id="v0-41-6">[0.41.6] — 2026-12-02</h2>
+<h3 id="v0-41-6-fixed">Fixed</h3>
+<ul>
+<li><strong>Quoted-phrase search matched phrases that never occur.</strong> The phrase filter checked adjacency against the weighted token stream, where fields are concatenated and repeated by weight — so <code>"knowledge graph"</code> matched a concept whose title ends in "knowledge" and whose body starts with "graph", and <code>"graph graph"</code> matched a concept titled just "Graph" (the title is repeated ×3 in the scored stream). Phrase adjacency is now checked per field against each field's own unweighted tokens, so a phrase must occur adjacently inside one field (id, title, description, tags, or body). The same engine powers the CLI, the MCP <code>search</code> tool, and chat <code>/search</code>, so all three are fixed together. Pinned by three regression tests in <code>tests/test_search.py</code> (field-boundary span, weight-repetition phantom, genuine in-field phrase still matches); <code>docs/searching.md</code> now states the per-field rule.
+</li>
+</ul>
+<h2 id="v0-41-5">[0.41.5] — 2026-12-01</h2>
 <h3 id="v0-41-5-fixed">Fixed</h3>
 <ul>
 <li><strong>The published docs site was seven releases stale.</strong> The generated site (<code>docs/*.html</code>) was last rebuilt at 0.38.0 while the sources (<code>docs/src/*.md</code>) kept moving, so the live site was wrong in user-visible ways: the changelog page stopped at 0.38.0, <code>cli.html</code> had no <code>okfsmith diff</code> section (the command shipped in 0.41.0), and <code>mcp.html</code> had no Skills over MCP section (shipped in 0.40.0) — verified against the live site. The site is rebuilt in this release (8 files: changelog, CLI reference, MCP, skill, temporality, <code>llms.txt</code>, search index, sitemap). A new CI job (<code>docs-fresh</code>) rebuilds the site on every push and fails when the committed HTML differs from a fresh build, so a source edit without a rebuild can no longer ship silently; <code>sitemap.xml</code> is excluded from the comparison because the builder stamps it with the build date. Pinned by <code>tests/test_docs_build.py</code>, which rebuilds into a temp copy and requires the committed pages to match byte for byte.
@@ -1292,6 +1303,11 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-41-6">[0.41.6] — 2026-12-02</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-6-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-41-5">[0.41.5] — 2026-12-01</a>
 <ul class="toc-sub">
 <li><a href="#v0-41-5-fixed">Fixed</a></li>
