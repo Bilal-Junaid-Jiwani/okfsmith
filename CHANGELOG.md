@@ -5,6 +5,27 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.41.7] - 2026-12-03
+
+### Fixed
+
+- **`okfsmith diff` (and the MCP `diff` tool) missed frontmatter-only
+  changes.** The "changed" signal compared body SHA-256 plus title only,
+  so a concept whose body and title were untouched but whose tags, type,
+  status, or validity dates changed read as unchanged in `--against`
+  mode — while the same edit *was* caught in sync-state mode (whole-file
+  hash), so the two modes disagreed. The signal is now a content hash of
+  body + user-visible frontmatter (canonical JSON, key order ignored),
+  shared by the CLI and the MCP tool. The volatile `generated` ingest
+  stamp is excluded, so re-ingesting an unchanged source does not
+  phantom-flag every concept as changed. A frontmatter-only change is
+  marked `_(frontmatter only)_` on its row instead of printing the same
+  body hash twice. Pinned by four regression tests in
+  `tests/test_cli_diff.py` (tags-only, status/type, `generated`-only,
+  key-order stability) plus the CLI text marker test, and one MCP test in
+  `tests/test_mcp_expansion.py`; `docs/src/cli.md` and `docs/src/mcp.md`
+  now state the content rule.
+
 ## [0.41.6] - 2026-12-02
 
 ### Fixed

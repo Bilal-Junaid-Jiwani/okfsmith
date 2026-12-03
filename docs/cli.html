@@ -441,7 +441,7 @@ Dead links (0):
 <aside class="admonition tip"><span class="admon-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.75a4.5 4.5 0 0 0-2.6 8.15c.6.48 1.1 1.1 1.1 1.85V12h3v-.25c0-.75.5-1.37 1.1-1.85A4.5 4.5 0 0 0 8 1.75z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.5 14h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span><div class="admon-body"><p class="admon-title">Tip</p><p>Everything the <code>viz.html</code> viewer can do (search, keyboard access, trust-by-shape legend) is on <a href="graph.html">Visualizing the knowledge graph</a>.</p></div></aside>
 <hr>
 <h2 id="okfsmith-diff">okfsmith diff</h2>
-<p>Diff a bundle against another bundle or its sync snapshot — added, removed, and changed concepts with body SHA-256. The same comparison the MCP <code>diff</code> tool renders; the CLI adds a machine-readable JSON form.</p>
+<p>Diff a bundle against another bundle or its sync snapshot — added, removed, and changed concepts. A concept counts as changed when its body or its user-visible frontmatter (title, tags, type, status, validity dates) changes; a fresh <code>generated</code> ingest stamp alone never counts. Changed rows show body SHA-256, and a frontmatter-only change is marked <code>_(frontmatter only)_</code>. The same comparison the MCP <code>diff</code> tool renders; the CLI adds a machine-readable JSON form.</p>
 <pre class="codeblock" data-lang="bash"><code>okfsmith diff [OPTIONS] {bundle}
 </code></pre>
 <pre class="codeblock" data-lang="bash"><code># Against a backup bundle (previous state)

@@ -145,6 +145,79 @@ def test_diff_bundles_title_only_change_counts(tmp_path: Path) -> None:
     assert result.changed[0].title == "Edit, retitled"
 
 
+def test_diff_bundles_frontmatter_only_change_counts(tmp_path: Path) -> None:
+    """A tags-only (or status-only) edit is a real change, not invisible.
+
+    The old signal compared body SHA + title only, so a concept whose body
+    and title were untouched but whose tags changed read as unchanged —
+    while the same edit *was* caught in sync-state mode (whole-file hash).
+    The content signal now covers user-visible frontmatter.
+    """
+    old_root, new_root = _diff_bundles(tmp_path)
+    (new_root / "edit.md").write_text(
+        _concept_doc("Edit", "original body\n", extra_fm="tags: [one, two]\n"),
+        encoding="utf-8",
+    )
+    (new_root / "keep.md").write_text(
+        _concept_doc("Keep", "same body\n", extra_fm="type: note\nstatus: stable\n"),
+        encoding="utf-8",
+    )
+    result = diff_bundles(Bundle.load(new_root), Bundle.load(old_root))
+    assert [row.id for row in result.changed] == ["edit", "keep"]
+
+
+def test_cli_diff_frontmatter_only_marks_row(tmp_path: Path) -> None:
+    """Text output says ``(frontmatter only)`` instead of printing one hash twice."""
+    old_root, new_root = _diff_bundles(tmp_path)
+    (new_root / "edit.md").write_text(
+        _concept_doc("Edit", "original body\n", extra_fm="tags: [one, two]\n"),
+        encoding="utf-8",
+    )
+    out = runner.invoke(
+        app, ["diff", str(new_root), "--against", str(old_root)], env=WIDE
+    )
+    assert out.exit_code == 0, out.output
+    assert "## Changed (1)" in out.output
+    assert "_(frontmatter only)_" in out.output
+
+
+def test_diff_bundles_generated_stamp_only_is_not_a_change(tmp_path: Path) -> None:
+    """A fresh ``generated`` ingest stamp alone is not a change.
+
+    Re-ingesting an unchanged source rewrites ``generated.at``; if that
+    counted, every re-ingest would phantom-flag every concept as changed.
+    """
+    old_root, new_root = _diff_bundles(tmp_path)
+    (new_root / "edit.md").write_text(
+        _concept_doc(
+            "Edit",
+            "original body\n",
+            extra_fm="generated:\n  by: okfsmith\n  at: 2026-12-03T00:00:00+00:00\n",
+        ),
+        encoding="utf-8",
+    )
+    result = diff_bundles(Bundle.load(new_root), Bundle.load(old_root))
+    assert result.changed == []  # (fixture still has its added/removed pair)
+
+
+def test_concept_content_sha256_ignores_frontmatter_key_order(tmp_path: Path) -> None:
+    """The content hash is canonical: key order in frontmatter is irrelevant."""
+    from okfsmith.core.diff import concept_content_sha256
+
+    old_root, new_root = _diff_bundles(tmp_path)
+    (new_root / "edit.md").write_text(
+        "---\ntags: [one, two]\ntitle: Edit\n---\n\noriginal body\n",
+        encoding="utf-8",
+    )
+    (old_root / "edit.md").write_text(
+        "---\ntitle: Edit\ntags: [one, two]\n---\n\noriginal body\n",
+        encoding="utf-8",
+    )
+    old = Bundle.load(old_root).get("edit")
+    new = Bundle.load(new_root).get("edit")
+    assert concept_content_sha256(old) == concept_content_sha256(new)
+
+
 def test_diff_bundles_as_of_replay(tmp_path: Path) -> None:
     """A concept past its ``valid_until`` reads expired at now, current at replay."""
     _write_bundle(

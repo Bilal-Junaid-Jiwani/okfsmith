@@ -315,6 +315,34 @@ def test_diff_no_changes(tmp_path: Path) -> None:
     assert "## Changed (0)" in out
 
 
+def test_diff_frontmatter_only_change_counts(tmp_path: Path) -> None:
+    """MCP diff agrees with the CLI: a tags-only edit is a change.
+
+    Same content signal as core.diff — body + user-visible frontmatter,
+    with the volatile ``generated`` ingest stamp excluded.
+    """
+    old_root, new_root = _diff_bundles(tmp_path)
+    (new_root / "edit.md").write_text(
+        _concept_doc("Edit", "original body\n", extra_fm="tags: [one, two]\n"),
+        encoding="utf-8",
+    )
+    out = BundleTools(Bundle.load(new_root)).diff(against=str(old_root))
+    assert "## Changed (1)" in out and "**edit**" in out
+    # The row says the body is untouched instead of printing one hash twice.
+    assert "_(frontmatter only)_" in out
+    # ...while a fresh ``generated`` stamp alone is still not a change.
+    (new_root / "edit.md").write_text(
+        _concept_doc(
+            "Edit",
+            "original body\n",
+            extra_fm="generated:\n  by: okfsmith\n  at: 2026-12-03T00:00:00+00:00\n",
+        ),
+        encoding="utf-8",
+    )
+    out = BundleTools(Bundle.load(new_root)).diff(against=str(old_root))
+    assert "## Changed (0)" in out
+
+
 def test_diff_bad_against_values(tmp_path: Path) -> None:
     tools = BundleTools(_link_bundle(tmp_path))
     assert tools.diff(against="/does/not/exist").startswith("Error:")

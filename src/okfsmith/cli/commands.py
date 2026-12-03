@@ -1951,8 +1951,10 @@ def diff(
     """Diff a bundle against another bundle or its sync snapshot.
 
     Added = concepts only in this bundle, removed = concepts only in the
-    other state, changed = same id with a different body (or title).
-    The MCP ``diff`` tool renders this same comparison; the CLI adds a
+    other state, changed = same id with different content — the body, or
+    user-visible frontmatter (title, tags, type, status, validity dates).
+    A fresh ``generated`` ingest stamp alone is never a change. The MCP
+    ``diff`` tool renders this same comparison; the CLI adds a
     machine-readable ``--format json`` form. Non-current concepts carry
     their temporal status on the row, evaluated at ``--as-of`` when given.
 
@@ -2088,9 +2090,17 @@ def diff(
                 f"{_diff_temporal_note(row.temporal_status, row.superseded_by)}"
             )
         else:
+            # Body SHAs identical means the body is untouched: only the
+            # frontmatter changed, so say so instead of printing the
+            # same hash twice.
+            fm_only = (
+                " _(frontmatter only)_"
+                if row.old_sha256 == row.new_sha256
+                else ""
+            )
             changed_rows.append(
                 f"- **{row.id}** — {row.title} — "
-                f"`{row.old_sha256[:12]}…` → `{row.new_sha256[:12]}…`"
+                f"`{row.old_sha256[:12]}…` → `{row.new_sha256[:12]}…`{fm_only}"
                 f"{_diff_temporal_note(row.temporal_status, row.superseded_by)}"
             )
     lines = ["# Bundle diff", "", *notes, ""]

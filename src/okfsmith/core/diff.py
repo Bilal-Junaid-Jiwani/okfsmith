@@ -9,8 +9,10 @@ Two modes, mirroring the MCP tool:
 
 - ``diff_bundles`` — compare the bound bundle ("current") against another
   bundle directory ("previous"): added = ids only in current, removed =
-  ids only in previous, changed = same id with a different body SHA-256
-  (or a different title).
+  ids only in previous, changed = same id with different *content* — the
+  body, or any user-visible frontmatter (title, tags, type, status,
+  validity dates, ...). The volatile ``generated`` ingest stamp is
+  excluded, so re-ingesting an unchanged source is not a phantom change.
 - ``diff_against_sync_state`` — compare against the ``sync-state.json``
   snapshot (``<bundle>/.okfsmith/sync-state.json``): added/removed come
   from the snapshot's recorded concept ids, and "changed" marks concepts
@@ -141,6 +143,60 @@ def concept_title(concept: Concept) -> str:
     return str(title).strip() or concept.id
 
 
+#: Frontmatter keys excluded from the content hash: volatile provenance
+#: stamps that change on every re-ingest of identical content (ingest
+#: writes ``generated: {by, at}`` with a fresh timestamp), so a re-ingest
+#: alone must never read as a change. Every other key is user-visible
+#: content — a tag, type, status, or validity-date edit is a real change.
+_CONTENT_HASH_EXCLUDED_KEYS = frozenset({"generated"})
+
+
+def _canonical_jsonable(value: Any) -> Any:
+    """Recursively normalize *value* for stable JSON hashing.
+
+    Frontmatter comes from YAML, so keys may be non-strings and values may
+    be dates, datetimes, or other non-JSON scalars. Keys become strings and
+    exotic scalars become their ``str()`` form; ``json.dumps(sort_keys=True)``
+    then gives a canonical byte string regardless of key order.
+    """
+    if isinstance(value, dict):
+        return {str(key): _canonical_jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical_jsonable(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def concept_content_sha256(concept: Concept) -> str:
+    """Hex SHA-256 of a concept's *content*: body + user-visible frontmatter.
+
+    The frontmatter is hashed canonically (key order ignored) with the
+    volatile ``generated`` ingest stamp excluded, so re-ingesting an
+    unchanged source does not change the hash, while a tags-only, type,
+    status, or validity-date edit does. This is the "changed" signal for
+    ``diff_bundles`` and the MCP ``diff`` tool — the body-only
+    :func:`concept_sha256` is still what changed rows report as
+    old/new SHA-256. Never raises.
+    """
+    try:
+        frontmatter = concept.frontmatter or {}
+        visible = {
+            key: value
+            for key, value in frontmatter.items()
+            if key not in _CONTENT_HASH_EXCLUDED_KEYS
+        }
+        payload = json.dumps(
+            {"body": concept.body, "frontmatter": _canonical_jsonable(visible)},
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    except Exception:
+        return "unavailable"
+
+
 def _sha256_file(path: Path) -> str | None:
     """Hex SHA-256 of a file's bytes (streamed); ``None`` on any I/O failure."""
     try:
@@ -239,8 +295,7 @@ def diff_bundles(
     changed_ids = sorted(
         cid
         for cid in set(current_map) & set(previous_map)
-        if concept_sha256(current_map[cid]) != concept_sha256(previous_map[cid])
-        or concept_title(current_map[cid]) != concept_title(previous_map[cid])
+        if concept_content_sha256(current_map[cid]) != concept_content_sha256(previous_map[cid])
     )
     changed = []
     for cid in changed_ids:

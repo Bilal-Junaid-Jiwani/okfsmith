@@ -45,6 +45,7 @@ from typing import Any
 from okfsmith.core import frontmatter as _fm
 from okfsmith.core import temporal as _temporal
 from okfsmith.core.bundle import Bundle, Concept, _slug_id, concept_path_for
+from okfsmith.core.diff import concept_content_sha256
 from okfsmith.core.spec import (
     HUMAN_REVIEWED,
     MACHINE_CONFIRMED,
@@ -2585,11 +2586,13 @@ class BundleTools:
         previous = {c.id: c for c in other.iter_concepts()}
         added = sorted(set(current) - set(previous))
         removed = sorted(set(previous) - set(current))
+        # "Changed" is the shared content signal from core.diff (body +
+        # user-visible frontmatter; the volatile ``generated`` ingest stamp
+        # alone is not a change), so MCP and CLI agree on what changed.
         changed = sorted(
             cid
             for cid in set(current) & set(previous)
-            if _concept_sha256(current[cid]) != _concept_sha256(previous[cid])
-            or _concept_title(current[cid]) != _concept_title(previous[cid])
+            if concept_content_sha256(current[cid]) != concept_content_sha256(previous[cid])
         )
         # The supersession graph spans both bundles: a removed concept's
         # superseder usually lives only in the current bundle, and the
@@ -2620,7 +2623,12 @@ class BundleTools:
         changed_rows = [
             f"- **{cid}** — {_concept_title(current[cid])} — "
             f"`{_concept_sha256(previous[cid])[:12]}…` → "
-            f"`{_concept_sha256(current[cid])[:12]}…`{_note(current[cid])}"
+            f"`{_concept_sha256(current[cid])[:12]}…`"
+            # Identical body SHAs means the body is untouched: only the
+            # frontmatter changed, so say so instead of printing the
+            # same hash twice.
+            f"{' _(frontmatter only)_' if _concept_sha256(previous[cid]) == _concept_sha256(current[cid]) else ''}"
+            f"{_note(current[cid])}"
             for cid in changed
         ]
         # "_none_" fillers appear only in the unpaged `whole`: in the paged

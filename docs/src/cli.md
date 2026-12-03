@@ -481,7 +481,7 @@ Dead links (0):
 
 ## okfsmith diff
 
-Diff a bundle against another bundle or its sync snapshot — added, removed, and changed concepts with body SHA-256. The same comparison the MCP `diff` tool renders; the CLI adds a machine-readable JSON form.
+Diff a bundle against another bundle or its sync snapshot — added, removed, and changed concepts. A concept counts as changed when its body or its user-visible frontmatter (title, tags, type, status, validity dates) changes; a fresh `generated` ingest stamp alone never counts. Changed rows show body SHA-256, and a frontmatter-only change is marked `_(frontmatter only)_`. The same comparison the MCP `diff` tool renders; the CLI adds a machine-readable JSON form.
 
 ```bash
 okfsmith diff [OPTIONS] {bundle}
