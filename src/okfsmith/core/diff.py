@@ -340,11 +340,15 @@ def _manifest_relpath(bundle: Bundle, raw_path: Any) -> str | None:
     bundle-relative POSIX path, safe to echo). Absolute outside paths and
     ``..`` escapes return ``None``. The parent directory is resolved
     (catching escapes through a symlinked parent directory); the entry
-    itself is never followed — a symlinked entry is rejected outright. The
-    final path is then re-resolved so trailing ``..`` components normalize
-    to the bundle root — or to an ancestor — instead of slipping past as a
-    literal string; ``"."`` (the root itself) and any outside path return
-    ``None``. Never raises.
+    itself is never followed — a symlinked entry is rejected outright. A
+    symlink loop anywhere in the path degrades to untrusted too:
+    ``Path.resolve()`` on Python 3.13 returns a loop unresolved instead
+    of raising (<=3.12 raised), so a result that is still a symlink
+    after resolving is rejected — a fully resolved path is never a
+    symlink. The final path is then re-resolved so trailing ``..``
+    components normalize to the bundle root — or to an ancestor —
+    instead of slipping past as a literal string; ``"."`` (the root
+    itself) and any outside path return ``None``. Never raises.
     """
     if not isinstance(raw_path, str) or not raw_path.strip():
         return None
@@ -353,6 +357,14 @@ def _manifest_relpath(bundle: Bundle, raw_path: Any) -> str | None:
         candidate = bundle.root / candidate
     try:
         parent = candidate.parent.resolve()
+        # A fully resolved path is never a symlink: on Python 3.13
+        # ``Path.resolve()`` no longer raises on a symlink loop — it
+        # returns the loop path unresolved — so a symlink result means
+        # the parent did not resolve (a loop), and the entry is untrusted.
+        # (On <=3.12 resolve() raises RuntimeError here instead, caught
+        # by the except below; both versions now degrade the same way.)
+        if parent.is_symlink():
+            return None
         root = bundle.root
         if parent != root and root not in parent.parents:
             return None
@@ -360,6 +372,8 @@ def _manifest_relpath(bundle: Bundle, raw_path: Any) -> str | None:
         if final.is_symlink():
             return None
         resolved = final.resolve()
+        if resolved.is_symlink():
+            return None
         if resolved != root and root not in resolved.parents:
             return None
         rel = resolved.relative_to(root).as_posix()

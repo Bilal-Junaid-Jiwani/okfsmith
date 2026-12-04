@@ -4,6 +4,26 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.9] — 2026-12-04 {#v0-41-9}
+
+### Fixed {#v0-41-9-fixed}
+
+- **Python 3.13 broke the `diff` trust boundary for symlink loops.**
+  `Path.resolve()` on 3.13 no longer raises on a symlink loop — it
+  returns the loop path unresolved — so a manifest path through a loop
+  (e.g. `loop/x.txt` where `loop` points at itself) passed
+  `_manifest_relpath` as a trusted inside-root path instead of
+  degrading to untrusted. The fix rejects a result that is still a
+  symlink after resolving: a fully resolved path is never a symlink,
+  so that can only mean the path did not resolve. Caught by the new
+  0.41.8 regression test, which failed on all three Python 3.13 CI
+  jobs (Ubuntu, macOS, Windows) while passing on 3.10–3.12; it now
+  passes on 3.12 and 3.13. No host file was ever hashed through the
+  hole: the change-detection loop still skips files that do not exist,
+  so the loop entry was counted as trusted but never read.
+  `core/diff.py` coverage is 98% on Python 3.12 and 97% on 3.13; the
+  remaining lines are unreachable defensive code.
+
 ## [0.41.8] — 2026-12-04 {#v0-41-8}
 
 ### Added {#v0-41-8-added}
