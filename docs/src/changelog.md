@@ -4,6 +4,26 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.8] — 2026-12-04 {#v0-41-8}
+
+### Added {#v0-41-8-added}
+
+- **Regression tests pin the `okfsmith diff` trust boundary.** Ten new
+  tests in `tests/test_cli_diff.py` cover the branches the suite had not
+  reached: the `--against` directory guards (no markdown files, the
+  5,000-file cap, an unreadable directory — all clean `bad-against`
+  errors), the sync-state manifest trust rules (`..` escapes, absolute
+  outside paths, symlinked entries, and symlink loops are never hashed
+  or echoed; malformed records — a non-mapping record, a missing
+  SHA-256, a deleted source file, a corrupt `sync-key-b64:` key —
+  degrade instead of crashing), and the never-raises fallbacks
+  (`concept_sha256` / `concept_content_sha256` return `unavailable` on
+  unencodable bodies, `concept_title` falls back to the concept id, a
+  failing temporal index degrades to no status). `core/diff.py`
+  coverage rises from 86% to 99%; the three remaining lines are
+  unreachable defensive code (a re-check after path resolution, and an
+  import fallback). No behavior changes.
+
 ## [0.41.7] — 2026-12-03 {#v0-41-7}
 
 ### Fixed {#v0-41-7-fixed}

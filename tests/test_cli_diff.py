@@ -9,6 +9,7 @@ or ``--format json``.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -19,11 +20,19 @@ import pytest
 from typer.testing import CliRunner
 
 from okfsmith.cli.app import app
-from okfsmith.core import Bundle
+from okfsmith.core import Bundle, Concept
 from okfsmith.core.diff import (
     DiffError,
+    _decode_state_key,
+    _manifest_relpath,
+    _sha256_file,
+    _temporal_pair,
+    concept_content_sha256,
+    concept_sha256,
+    concept_title,
     diff_against_sync_state,
     diff_bundles,
+    validate_against_dir,
 )
 
 runner = CliRunner()
@@ -549,3 +558,205 @@ def test_cli_diff_help_forced_color(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "--against" in text
     assert "--as-of" in text
     assert "--format" in text
+
+
+# ---------------------------------------------------------------------------
+# Trust boundary: `validate_against_dir` guards + sync-state manifest rules
+#
+# The diff trust rules (never walk a filesystem root, never hash or echo a
+# manifest path outside the bundle, never raise on hostile frontmatter or
+# a malformed snapshot) are the security contract of the feature — these
+# tests pin the branches the suite did not reach before 0.41.8.
+# ---------------------------------------------------------------------------
+
+
+def test_validate_against_dir_rejects_dir_without_markdown(tmp_path: Path) -> None:
+    """A directory with no .md files is not a bundle — clean error, no walk."""
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "notes.txt").write_text("not a bundle\n", encoding="utf-8")
+    error = validate_against_dir(other)
+    assert error is not None
+    assert "does not look like a bundle directory" in error
+
+
+def test_validate_against_dir_rejects_too_many_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The file-count cap fails fast instead of crawling a filesystem root."""
+    monkeypatch.setattr("okfsmith.core.diff.DIFF_AGAINST_MAX_FILES", 3)
+    other = tmp_path / "many"
+    other.mkdir()
+    for i in range(4):
+        (other / f"f{i}.md").write_text("x\n", encoding="utf-8")
+    error = validate_against_dir(other)
+    assert error is not None
+    assert "too many files" in error
+    assert "over 3" in error
+
+
+def test_validate_against_dir_scan_failure_is_clean_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An unreadable `against` directory is a clean error, never a crash."""
+
+    def _raise_walk(*args: object, **kwargs: object) -> object:
+        raise OSError("cannot list directory")
+
+    monkeypatch.setattr("okfsmith.core.diff.os.walk", _raise_walk)
+    error = validate_against_dir(tmp_path / "kb")
+    assert error is not None
+    assert "could not scan" in error
+
+
+def test_cli_diff_against_dir_without_markdown(tmp_path: Path) -> None:
+    """CLI: --against a non-bundle directory is a clean bad-against error."""
+    _, new_root = _diff_bundles(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "notes.txt").write_text("not a bundle\n", encoding="utf-8")
+    result = runner.invoke(
+        app, ["diff", str(new_root), "--against", str(other)], env=WIDE
+    )
+    assert result.exit_code == 1, result.output
+    assert "error [bad-against]:" in result.output
+    assert "does not look like a bundle directory" in result.output
+
+
+def test_diff_hash_helpers_never_raise(tmp_path: Path) -> None:
+    """Unencodable bodies / missing frontmatter degrade, never raise."""
+    bad = Concept(
+        id="x",
+        path=tmp_path / "x.md",
+        frontmatter={},
+        body="bad\ud800surrogate",
+    )
+    assert concept_sha256(bad) == "unavailable"
+    assert concept_content_sha256(bad) == "unavailable"
+    # No `title` key at all: the id is the title.
+    assert concept_title(bad) == "x"
+    no_fm = Concept(id="y", path=tmp_path / "y.md", frontmatter=None, body="b")
+    assert concept_title(no_fm) == "y"
+    blank = Concept(
+        id="z", path=tmp_path / "z.md", frontmatter={"title": "   "}, body="b"
+    )
+    assert concept_title(blank) == "z"
+    assert _sha256_file(tmp_path / "missing.txt") is None
+
+
+def test_temporal_pair_never_raises(tmp_path: Path) -> None:
+    """A failing temporal index degrades to (None, None), never raises."""
+
+    class _RaisingIndex:
+        def status(self, concept: object, moment: object) -> object:
+            raise RuntimeError("boom")
+
+    concept = Concept(id="x", path=tmp_path / "x.md", frontmatter={}, body="b")
+    assert _temporal_pair(
+        _RaisingIndex(), concept, datetime.now(timezone.utc)  # type: ignore[arg-type]
+    ) == (None, None)
+
+
+def test_decode_state_key_bad_base64_returns_key() -> None:
+    """A corrupt sync-key-b64: entry degrades to the literal key, no crash."""
+    key = "sync-key-b64:!!!not-base64!!!"
+    assert _decode_state_key(key) == key
+    assert _decode_state_key("plain-key") == "plain-key"
+    # A well-formed key decodes to the recorded source path.
+    raw = "sources/note.md"
+    encoded = "sync-key-b64:" + base64.b64encode(raw.encode()).decode()
+    assert _decode_state_key(encoded) == raw
+
+
+def test_manifest_relpath_rejects_escapes_and_symlinks(tmp_path: Path) -> None:
+    """Manifest paths must stay inside the bundle root, never be symlinks."""
+    kb = tmp_path / "kb"
+    _write_bundle(kb, {"a.md": _concept_doc("Aye", "body a\n")})
+    bundle = Bundle.load(kb)
+    assert _manifest_relpath(bundle, "../outside.txt") is None
+    assert _manifest_relpath(bundle, "/etc/passwd") is None
+    assert _manifest_relpath(bundle, ".") is None
+    assert _manifest_relpath(bundle, "   ") is None
+    assert _manifest_relpath(bundle, 42) is None
+    target = tmp_path / "real.txt"
+    target.write_text("real", encoding="utf-8")
+    (kb / "link.txt").symlink_to(target)
+    assert _manifest_relpath(bundle, "link.txt") is None
+    # A symlink loop in the path never raises — it degrades to untrusted.
+    (kb / "loop").symlink_to(kb / "loop")
+    assert _manifest_relpath(bundle, "loop/x.txt") is None
+    # A plain inside-root relative path still resolves.
+    (kb / "src.txt").write_text("v1", encoding="utf-8")
+    assert _manifest_relpath(bundle, "src.txt") == "src.txt"
+
+
+def _sync_state_malformed_bundle(tmp_path: Path) -> Path:
+    """Bundle whose sync-state snapshot mixes four malformed records.
+
+    - ``../outside.txt``: a ``..`` escape (untrusted, ids still count);
+    - ``"not-a-dict"``: a non-mapping record (skipped);
+    - ``inside.txt``: a record with no sha256 (no change detection);
+    - ``gone.txt``: a record whose source file is gone (no change row);
+    - a corrupt ``sync-key-b64:`` key (degrades to its literal text).
+    """
+    kb = tmp_path / "kb"
+    _write_bundle(kb, {"a.md": _concept_doc("Aye", "body a\n")})
+    (kb / "inside.txt").write_text("inside v1", encoding="utf-8")
+    state_dir = kb / ".okfsmith"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "sync-state.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "sources": {
+                    "../outside.txt": {
+                        "sha256": hashlib.sha256(b"o").hexdigest(),
+                        "concepts": ["a"],
+                    },
+                    "not-a-dict": "junk",
+                    "inside.txt": {"concepts": ["a"]},
+                    "gone.txt": {
+                        "sha256": hashlib.sha256(b"gone").hexdigest(),
+                        "concepts": ["a"],
+                    },
+                    "sync-key-b64:!!!bad!!!": {
+                        "sha256": "x",
+                        "concepts": ["ghost"],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return kb
+
+
+def test_diff_sync_state_malformed_records_are_skipped(tmp_path: Path) -> None:
+    """Malformed manifest records degrade instead of crashing the diff.
+
+    The snapshot's recorded ids still count (``a`` was synced, so it is
+    not misreported as added; ``ghost`` is a genuine removal), the ``..``
+    escape is the only untrusted entry, and nothing outside the bundle
+    is hashed or echoed.
+    """
+    kb = _sync_state_malformed_bundle(tmp_path)
+    result = diff_against_sync_state(Bundle.load(kb))
+    assert result.source_records == 5
+    assert result.untrusted == 1
+    assert result.counts() == {"added": 0, "removed": 1, "changed": 0}
+    assert [row.id for row in result.removed] == ["ghost"]
+    assert all("outside" not in (row.source or "") for row in result.changed)
+
+
+def test_cli_diff_sync_state_malformed_records_text(tmp_path: Path) -> None:
+    """CLI: a malformed snapshot still diffs, and says what it skipped."""
+    kb = _sync_state_malformed_bundle(tmp_path)
+    result = runner.invoke(app, ["diff", str(kb)], env=WIDE)
+    assert result.exit_code == 0, result.output
+    assert "## Removed (1)" in result.output
+    assert "**ghost**" in result.output
+    assert "**a**" not in result.output
+    assert "untrusted" in result.output
+    # The note itself says "outside the bundle root"; the manifest's
+    # path text must never appear.
+    assert "outside.txt" not in result.output
