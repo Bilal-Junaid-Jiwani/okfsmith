@@ -5,6 +5,26 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.41.10] - 2026-12-05
+
+### Fixed
+
+- **`okfsmith validate` crashed with a `RecursionError` traceback on
+  bundles with a long supersession chain.** `SupersessionIndex.find_cycles`
+  (the W019 cycle check) walked the supersession graph recursively, so a
+  bundle with ~1,000 chained concepts — e.g. versioned policy docs where
+  each version supersedes the next — blew past Python's recursion limit
+  and dumped a traceback instead of a validation report, breaking the
+  "expected failures print `error [CODE]`, never a traceback" contract.
+  The walk is now an explicit-stack iterative DFS, matching the already
+  iterative `resolve_head` (fixed for the same reason in the QA HIGH-2
+  pass): same visit order, same canonical cycle output — verified
+  identical to the recursive walk on 300 random graphs, and a 2,000-deep
+  chain plus a 1,500-node cycle at the far end of a chain are both
+  handled. Pinned by three regression tests in `tests/test_temporal.py`
+  (long acyclic chain, long chain with a far cycle, and the
+  end-to-end validator run over a 1,200-concept chain).
+
 ## [0.41.9] - 2026-12-04
 
 ### Fixed

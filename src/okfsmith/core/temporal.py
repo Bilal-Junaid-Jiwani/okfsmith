@@ -30,6 +30,7 @@ Stdlib only.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING
@@ -372,31 +373,50 @@ class SupersessionIndex:
 
         Returns canonical cycle tuples: rotated so the lexicographically
         smallest id comes first, sorted by that id. Deterministic.
+
+        Iterative DFS (explicit stack): the old recursive walk raised
+        ``RecursionError`` on a long acyclic chain — a bundle with ~1000
+        chained concepts crashed ``okfsmith validate`` with a traceback
+        instead of a clean report — so the walk is explicit now, matching
+        the iterative :meth:`resolve_head`. Same visit order and same
+        output as the recursive walk: nodes are marked visited on first
+        encounter, cycles are read off the current DFS path, and each
+        cycle is canonicalized by rotating its smallest id first.
         """
         found: set[tuple[str, ...]] = set()
-
-        def visit(node: str, path: list[str], on_path: set[str]) -> None:
-            for nxt in self._edges.get(node, ()):
-                if nxt in on_path:
-                    cycle = path[path.index(nxt) :]
-                    # Canonical rotation: smallest id first.
-                    anchor = min(cycle)
-                    idx = cycle.index(anchor)
-                    canonical = tuple(cycle[idx:] + cycle[:idx])
-                    found.add(canonical)
-                elif nxt not in visited:
-                    visited.add(nxt)
-                    path.append(nxt)
-                    on_path.add(nxt)
-                    visit(nxt, path, on_path)
-                    path.pop()
-                    on_path.discard(nxt)
-
         visited: set[str] = set()
         for start in sorted(self._ids):
-            if start not in visited:
-                visited.add(start)
-                visit(start, [start], {start})
+            if start in visited:
+                continue
+            visited.add(start)
+            path = [start]
+            on_path = {start}
+            # Stack frames: (node, iterator over its sorted supersede edges).
+            # The iterator is stateful, so a frame resumes where it left
+            # off once a child frame finishes — exactly the recursive walk.
+            stack: list[tuple[str, Iterator[str]]] = [
+                (start, iter(self._edges.get(start, ())))
+            ]
+            while stack:
+                node, edges = stack[-1]
+                descended = False
+                for nxt in edges:
+                    if nxt in on_path:
+                        cycle = path[path.index(nxt):]
+                        anchor = min(cycle)
+                        idx = cycle.index(anchor)
+                        found.add(tuple(cycle[idx:] + cycle[:idx]))
+                    elif nxt not in visited:
+                        visited.add(nxt)
+                        path.append(nxt)
+                        on_path.add(nxt)
+                        stack.append((nxt, iter(self._edges.get(nxt, ()))) )
+                        descended = True
+                        break
+                if not descended:
+                    stack.pop()
+                    path.pop()
+                    on_path.discard(node)
         return sorted(found)
 
 

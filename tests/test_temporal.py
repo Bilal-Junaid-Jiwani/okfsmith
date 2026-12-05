@@ -182,6 +182,36 @@ class TestSupersessionChains:
         )
         assert idx.find_cycles() == [("a", "b")]
 
+    def test_find_cycles_long_chain_does_not_recurse(self):
+        # The old recursive walk raised RecursionError on a ~1000+ chain,
+        # crashing `okfsmith validate` with a traceback; the walk is
+        # iterative now, so a 2000-deep acyclic chain is just no cycles.
+        n = 2000
+        idx = T.SupersessionIndex(
+            [
+                (f"c{i:04d}", {"supersedes": f"c{i + 1:04d}"} if i < n - 1 else {})
+                for i in range(n)
+            ]
+        )
+        assert idx.find_cycles() == []
+
+    def test_find_cycles_long_chain_with_far_cycle(self):
+        # Same long chain, but the tail supersedes the head: one cycle
+        # spanning the whole chain, still found, canonically rotated.
+        n = 1500
+        idx = T.SupersessionIndex(
+            [
+                (
+                    f"c{i:04d}",
+                    {"supersedes": f"c{i + 1:04d}" if i < n - 1 else "c0000"},
+                )
+                for i in range(n)
+            ]
+        )
+        cycles = idx.find_cycles()
+        assert len(cycles) == 1
+        assert cycles[0] == tuple(f"c{i:04d}" for i in range(n))
+
     def test_diamond_resolves_to_furthest(self):
         idx = T.SupersessionIndex(
             [
@@ -370,6 +400,22 @@ class TestValidatorTemporal:
         w019 = _codes(report, "W019")
         assert len(w019) == 1
         assert "c supersedes d supersedes c" in w019[0].message
+
+    def test_w019_long_chain_validates_without_traceback(self, tmp_path):
+        # End-to-end form of the find_cycles RecursionError: a bundle with
+        # a 1200-concept supersession chain used to crash `validate` with
+        # a traceback; it must now validate cleanly with no W019.
+        n = 1200
+        concepts: dict[str, dict] = {}
+        for i in range(n):
+            fm: dict = {"type": "Note", "title": f"C{i}"}
+            if i < n - 1:
+                fm["supersedes"] = f"c{i + 1:04d}"
+            concepts[f"c{i:04d}"] = fm
+        bundle = _bundle(tmp_path, concepts)
+        report = check(bundle.root)  # must not raise
+        assert _codes(report, "W019") == []
+        assert report.is_conformant
 
     def test_w020_last_verified_in_future(self, tmp_path):
         future = (datetime.now(UTC) + timedelta(days=30)).date().isoformat()
