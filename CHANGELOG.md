@@ -5,6 +5,39 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.41.11] - 2026-12-06
+
+### Fixed
+
+- **A small Markdown file could hang or OOM-kill `okfsmith` via YAML
+  alias expansion.** YAML anchors/aliases let a ~25-line frontmatter
+  block build an exponentially large value graph — `&a0 [leaf]` then
+  `&aN [*a(N-1), *a(N-1)]` doubles the expanded node count per level —
+  so a depth-18 file expanded to 2**18 nodes while the parsed graph
+  stayed tiny (shared references), invisible to the M28 line/char caps.
+  Every consumer that traverses frontmatter values then expanded it
+  again: `read --format json` emitted a 167 MB document from that file
+  and was OOM-killed at depth 20+, `diff` took 56 s and was OOM-killed
+  at depth 22, and even `list` died stringifying a deep `title` — all
+  breaking the "expected failures print `error [CODE]`, never a
+  traceback" contract with a hang instead of an error. The loader now
+  measures the *expanded* traversal (iterative walk: 50,000-node /
+  depth-100 caps, cycle-safe) and treats a block past either cap as
+  unparseable — kept as body, like the other pathological-nesting cases
+  — so the refusal happens once, at parse time, instead of hanging a
+  command; the validator reports the same block as E001, in parity with
+  the loader (mirroring the M28 precedent). The three recursive
+  normalizers (`read`/`list` JSON, the `diff` content hash, and the
+  graph HTML viewer) gain the same depth-100 cap the MCP server already
+  uses, so a direct caller can never exhaust the stack either.
+  Ordinary alias reuse (the same small mapping referenced twice) still
+  parses, and the node budget stays above the M28 boundary (a 20,000-line
+  flat mapping is ~40,001 visits). Pinned by five regression tests in
+  `tests/test_core_frontmatter_fixes.py` and eleven in
+  `tests/test_cli_jsonable_fixes.py` (end-to-end `read`/`list`/`validate`/
+  `diff`/`graph --format html` on the alias-bomb bundle, plus the
+  depth-cap unit tests).
+
 ## [0.41.10] - 2026-12-05
 
 ### Fixed

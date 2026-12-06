@@ -104,14 +104,29 @@ def _short_dt(value: datetime) -> str:
     return value.isoformat()
 
 
-def _jsonable(value: Any) -> Any:
-    """Convert frontmatter values to JSON-serializable primitives."""
+#: Depth cap for :func:`_jsonable` (same 100 as the MCP server's
+#: ``_SANITIZE_MAX_DEPTH``); see its docstring.
+_JSON_MAX_DEPTH = 100
+
+
+def _jsonable(value: Any, _depth: int = 0) -> Any:
+    """Convert frontmatter values to JSON-serializable primitives.
+
+    Depth-limited (same 100 as the MCP server's ``_SANITIZE_MAX_DEPTH``):
+    a subtree past the cap collapses to ``"<nested too deep>"`` instead of
+    recursing unboundedly, so a hostile nesting can never exhaust the
+    stack — frontmatter values normally arrive through the loader's
+    expanded-size guard, but this keeps the helper safe for direct
+    callers too.
+    """
     if isinstance(value, (datetime, date)):
         return value.isoformat()
+    if _depth > _JSON_MAX_DEPTH:
+        return "<nested too deep>"
     if isinstance(value, dict):
-        return {str(k): _jsonable(v) for k, v in value.items()}
+        return {str(k): _jsonable(v, _depth + 1) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
+        return [_jsonable(v, _depth + 1) for v in value]
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return str(value)

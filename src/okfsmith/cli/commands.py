@@ -130,12 +130,22 @@ def _fail_json(code: str, message: str, hint: str | None = None) -> NoReturn:
     raise typer.Exit(code=1)
 
 
-def _jsonable(value: Any) -> Any:
+#: Depth cap for :func:`_jsonable` (same 100 as the MCP server's
+#: ``_SANITIZE_MAX_DEPTH``): frontmatter values arrive through the loader's
+#: expanded-size guard, but a direct caller can pass any nesting — past
+#: the cap the subtree collapses to a placeholder instead of exhausting
+#: the stack, so the helper's "never crashes" contract holds absolutely.
+_JSON_MAX_DEPTH = 100
+
+
+def _jsonable(value: Any, _depth: int = 0) -> Any:
     """Make frontmatter values JSON-serializable.
 
     datetimes -> ISO 8601; bytes (e.g. ``!!binary`` YAML tags) -> UTF-8 text
     when possible, otherwise a ``{"$binary": <base64>}`` marker object, so
     ``read --format json`` never crashes on non-JSON-native values (H13).
+    Depth-limited: a subtree past :data:`_JSON_MAX_DEPTH` collapses to
+    ``"<nested too deep>"`` instead of recursing unboundedly.
     """
     import base64
     import datetime
@@ -148,12 +158,14 @@ def _jsonable(value: Any) -> Any:
             return raw.decode("utf-8")
         except UnicodeDecodeError:
             return {"$binary": base64.b64encode(raw).decode("ascii")}
+    if _depth > _JSON_MAX_DEPTH:
+        return "<nested too deep>"
     if isinstance(value, dict):
-        return {_jsonable(k): _jsonable(v) for k, v in value.items()}
+        return {_jsonable(k, _depth + 1): _jsonable(v, _depth + 1) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
+        return [_jsonable(v, _depth + 1) for v in value]
     if isinstance(value, (set, frozenset)):
-        return sorted((_jsonable(v) for v in value), key=repr)
+        return sorted((_jsonable(v, _depth + 1) for v in value), key=repr)
     return value
 
 

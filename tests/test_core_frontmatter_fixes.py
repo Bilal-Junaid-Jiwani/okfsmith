@@ -1,6 +1,7 @@
 """Regression tests for frontmatter QA fixes: C4, C9, H4, M24, L22, M28."""
 
 import datetime
+import json
 import time
 
 from okfsmith.core.frontmatter import parse_frontmatter, serialize_frontmatter
@@ -180,3 +181,87 @@ def test_m28_reasonable_frontmatter_still_parses():
     raw = "---\n" + "".join(f"k{i}: v\n" for i in range(1000)) + "---\nbody\n"
     data, body = parse_frontmatter(raw)
     assert len(data) == 1000 and body == "body\n"
+
+
+# --- Alias expansion (0.41.11): a tiny YAML block can build an
+# exponentially large value graph via anchors/aliases, hanging or
+# OOM-killing every consumer that traverses frontmatter values. The
+# loader refuses such blocks (kept as body, like other pathological
+# nesting) instead of parsing them.
+#
+# Repro shape: ``&a0 [leaf]`` then ``&aN [*a(N-1), *a(N-1)]`` doubles the
+# expanded node count per level — depth 18 is 2**18 nodes from ~25 lines.
+# Before the guard, ``read --format json`` on such a file emitted a
+# 167 MB document, ``diff`` took 56 s and was then OOM-killed at depth 22,
+# and even ``list`` died stringifying a deep ``title``.
+
+
+def _alias_doubling_doc(depth: int) -> str:
+    lines = ["---", "title: T", "type: Note", "tags:", "  deep: &a0 [leaf]"]
+    for i in range(1, depth + 1):
+        lines.append(f"  l{i}: &a{i} [*a{i - 1}, *a{i - 1}]")
+    lines.append(f"  nested: *a{depth}")
+    lines.append("---")
+    lines.append("body\n")
+    return "\n".join(lines)
+
+
+def test_alias_doubling_frontmatter_refused_fast():
+    raw = _alias_doubling_doc(18)
+    start = time.perf_counter()
+    data, body = parse_frontmatter(raw)
+    elapsed = time.perf_counter() - start
+    assert data == {} and body == raw
+    assert elapsed < 5  # naive traversal would expand 2**18 nodes
+
+
+def test_alias_chain_past_depth_cap_refused():
+    # No doubling — each level wraps the previous once — but 150 deep
+    # still exceeds the depth cap, so the block is refused rather than
+    # handed to a recursive consumer that would blow the stack.
+    lines = ["---", "title: T", "deep: &a0 [leaf]"]
+    for i in range(1, 151):
+        lines.append(f"x{i}: &a{i} [*a{i - 1}]")
+    lines.append("nested: *a150")
+    lines.append("---")
+    lines.append("body\n")
+    raw = "\n".join(lines)
+    data, body = parse_frontmatter(raw)
+    assert data == {} and body == raw
+
+
+def test_alias_cycle_frontmatter_parses_but_converters_terminate():
+    # A self-referential alias (&a {x: *a}) is a cycle, not expansion:
+    # the parsed graph is tiny, so the loader keeps it — and the
+    # depth-capped converters must terminate on it instead of recursing
+    # forever (each lap adds one depth level, so the cap collapses it).
+    from okfsmith.cli.commands import _jsonable
+    from okfsmith.core.diff import _canonical_jsonable
+
+    raw = "---\ntitle: T\nloop: &a\n  x: *a\n---\nbody\n"
+    data, body = parse_frontmatter(raw)
+    assert data["title"] == "T" and body == "body\n"
+    assert isinstance(data["loop"], dict)
+    assert "<nested too deep>" in json.dumps(_jsonable(data))
+    assert "<nested too deep>" in json.dumps(_canonical_jsonable(data))
+
+
+def test_legit_alias_reuse_still_parses():
+    # Ordinary alias reuse — the same small mapping referenced twice —
+    # is nowhere near the caps and must keep working.
+    raw = (
+        "---\ntitle: T\ntype: Note\n"
+        "defaults: &d\n  a: 1\n  b: 2\n"
+        "x: *d\ny: *d\n---\nbody\n"
+    )
+    data, body = parse_frontmatter(raw)
+    assert data["x"] == {"a": 1, "b": 2}
+    assert data["y"] == {"a": 1, "b": 2}
+    assert body == "body\n"
+
+
+def test_small_nested_frontmatter_still_parses():
+    raw = "---\ntitle: T\ntags:\n  a: [1, 2]\n  b:\n    c: deep\n---\nbody\n"
+    data, body = parse_frontmatter(raw)
+    assert data == {"title": "T", "tags": {"a": [1, 2], "b": {"c": "deep"}}}
+    assert body == "body\n"

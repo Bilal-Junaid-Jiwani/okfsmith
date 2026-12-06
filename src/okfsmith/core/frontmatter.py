@@ -18,6 +18,72 @@ _BOM = "\ufeff"
 _MAX_FRONTMATTER_LINES = 20_000
 _MAX_FRONTMATTER_CHARS = 1_000_000
 
+# DoS guard (alias expansion): YAML anchors/aliases let a tiny document
+# build an exponentially large object graph — e.g. ``&a0 [leaf]`` then
+# ``&aN [*a(N-1), *a(N-1)]`` doubles the expanded node count per level, so
+# a ~25-line block expands to 2**18 nodes at depth 18 and hangs or OOM-kills
+# every consumer that traverses frontmatter values (``read --format json``
+# emitted a 167 MB document from one such file; ``diff`` took 56 s and was
+# then OOM-killed at depth 22; even ``list`` died stringifying a deep
+# ``title``). The parsed graph itself is small (shared references), so the
+# line/char caps above cannot see it — the guard below measures the
+# *expanded* traversal instead. A mapping whose expanded value graph
+# exceeds either cap is treated as unparseable, like the other
+# pathological-nesting cases. 50,000 expanded nodes / depth 100 is far
+# above any real metadata (frontmatter is normally flat, < 100 nodes) yet
+# still refuses the exponential cases after milliseconds of walking; the
+# node budget must stay above the M28 boundary — a 20,000-line flat
+# mapping is ~40,001 visits, and the loader still parses at that limit.
+_MAX_EXPANDED_NODES = 50_000
+_MAX_VALUE_DEPTH = 100
+
+
+def _expanded_value_ok(value: object) -> bool:
+    """True when *value*'s expanded traversal stays within the alias caps.
+
+    Walks the parsed YAML value iteratively (explicit stack, so hostile
+    nesting can never exhaust the Python stack) counting every visit —
+    a shared substructure referenced twice counts twice, which is exactly
+    the work a naive traversal would do — and stops at
+    :data:`_MAX_EXPANDED_NODES` visits or :data:`_MAX_VALUE_DEPTH` depth.
+    A container already on the current path is a cycle (``&a {x: *a}``),
+    not expansion: it counts once and is not descended into, so the walk
+    always terminates. Never raises.
+    """
+    path: set[int] = set()
+    # Frames: (node, depth, is_exit_marker). The exit marker pops the
+    # container off the current path once its children are done, so a
+    # shared substructure reached again later (a sibling, not a cycle)
+    # is still counted again — that is the expansion being measured.
+    stack: list[tuple[object, int, bool]] = [(value, 0, False)]
+    visits = 0
+    while stack:
+        node, depth, is_exit = stack.pop()
+        if is_exit:
+            path.discard(id(node))
+            continue
+        if depth > _MAX_VALUE_DEPTH:
+            return False
+        visits += 1
+        if visits > _MAX_EXPANDED_NODES:
+            return False
+        if isinstance(node, dict):
+            if id(node) in path:
+                continue
+            path.add(id(node))
+            stack.append((node, depth, True))
+            for key, item in node.items():
+                stack.append((key, depth + 1, False))
+                stack.append((item, depth + 1, False))
+        elif isinstance(node, (list, tuple, set, frozenset)):
+            if id(node) in path:
+                continue
+            path.add(id(node))
+            stack.append((node, depth, True))
+            for item in node:
+                stack.append((item, depth + 1, False))
+    return True
+
 
 class _LenientTimestampLoader(yaml.SafeLoader):
     """``yaml.SafeLoader`` that degrades impossible timestamps to strings.
@@ -91,6 +157,13 @@ def parse_frontmatter(text: str) -> tuple[dict, str]:
     the body. A load + re-save therefore never deletes the user's original
     frontmatter lines. An empty YAML section is treated as an empty mapping.
 
+    A mapping that parses but expands pathologically is refused the same
+    way: YAML aliases can build an exponentially large value graph from a
+    tiny block (see :func:`_expanded_value_ok`), and every downstream
+    traversal — JSON output, diff hashing, even ``str()`` of a field —
+    would expand it again. Such a block is treated as unparseable so the
+    refusal happens once, here, instead of hanging a command.
+
     Impossible timestamps such as ``2026-13-99`` do NOT make the block
     unparseable: the lenient loader degrades them to plain strings so the
     rest of the mapping is preserved (callers such as the validator report
@@ -128,6 +201,10 @@ def parse_frontmatter(text: str) -> tuple[dict, str]:
     if not isinstance(data, dict):
         # Non-mapping frontmatter (e.g. a bare list): keep the whole text
         # as the body so a load + re-save preserves the original lines.
+        return {}, text
+    if not _expanded_value_ok(data):
+        # Alias-expanded beyond the caps (see _MAX_EXPANDED_NODES): the
+        # block parses, but no consumer could traverse it safely.
         return {}, text
     return data, "".join(lines[closing + 1 :])
 

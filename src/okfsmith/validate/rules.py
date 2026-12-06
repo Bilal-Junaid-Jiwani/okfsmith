@@ -29,6 +29,7 @@ from okfsmith.core.frontmatter import _BOM as _LEADING_BOM
 from okfsmith.core.frontmatter import _MAX_FRONTMATTER_CHARS as _M28_MAX_CHARS
 from okfsmith.core.frontmatter import _MAX_FRONTMATTER_LINES as _M28_MAX_LINES
 from okfsmith.core.frontmatter import _closing_fence as _column0_fence
+from okfsmith.core.frontmatter import _expanded_value_ok as _fm_expanded_ok
 from okfsmith.core.frontmatter import lenient_safe_load as _yaml_load
 from okfsmith.core.temporal import _parse_window_end as _inclusive_window_end
 from okfsmith.links import extract_link_targets, resolve_link  # shared link resolution (W001)
@@ -96,11 +97,19 @@ def _safe_yaml(text: str) -> tuple[bool, object]:
     Genuinely malformed YAML still raises ``yaml.YAMLError`` and pathological
     nesting raises ``RecursionError`` — both are treated as unparseable
     (E001) instead of crashing the validator.
+
+    A mapping that parses but expands pathologically (YAML aliases doubling
+    the value graph per level) is unparseable too — the same rule the bundle
+    loader applies (see :func:`okfsmith.core.frontmatter.parse_frontmatter`):
+    a concept the loader refuses must not validate cleanly here.
     """
     try:
-        return True, _yaml_load(text)
+        value = _yaml_load(text)
     except (yaml.YAMLError, ValueError, RecursionError):
         return False, None
+    if not _fm_expanded_ok(value):
+        return False, None
+    return True, value
 
 
 _FENCE_RE = re.compile(r"```.*?```", re.DOTALL)

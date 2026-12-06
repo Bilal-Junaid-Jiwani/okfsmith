@@ -150,19 +150,32 @@ def concept_title(concept: Concept) -> str:
 #: content — a tag, type, status, or validity-date edit is a real change.
 _CONTENT_HASH_EXCLUDED_KEYS = frozenset({"generated"})
 
+#: Depth cap for :func:`_canonical_jsonable` (same 100 as the MCP server's
+#: ``_SANITIZE_MAX_DEPTH``); see its docstring.
+_CANONICAL_MAX_DEPTH = 100
 
-def _canonical_jsonable(value: Any) -> Any:
+
+def _canonical_jsonable(value: Any, _depth: int = 0) -> Any:
     """Recursively normalize *value* for stable JSON hashing.
 
     Frontmatter comes from YAML, so keys may be non-strings and values may
     be dates, datetimes, or other non-JSON scalars. Keys become strings and
     exotic scalars become their ``str()`` form; ``json.dumps(sort_keys=True)``
     then gives a canonical byte string regardless of key order.
+
+    Depth-limited (same 100 as the MCP server's ``_SANITIZE_MAX_DEPTH``):
+    a subtree past the cap collapses to ``"<nested too deep>"`` instead of
+    recursing unboundedly — frontmatter values normally arrive through the
+    loader's expanded-size guard, but this keeps the hash function safe
+    for direct callers too. The placeholder is part of the hashed payload,
+    so the result stays deterministic.
     """
+    if _depth > _CANONICAL_MAX_DEPTH:
+        return "<nested too deep>"
     if isinstance(value, dict):
-        return {str(key): _canonical_jsonable(item) for key, item in value.items()}
+        return {str(key): _canonical_jsonable(item, _depth + 1) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_canonical_jsonable(item) for item in value]
+        return [_canonical_jsonable(item, _depth + 1) for item in value]
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return str(value)
