@@ -137,6 +137,33 @@ class TestParseQuery:
         assert q.terms == ["graph"]
         assert q.excluded == ["deprecat"]  # stem("deprecated")
 
+    def test_excluded_phrase(self):
+        q = parse_query('-"deprecated stuff"')
+        assert q.excluded_phrases == [["deprecat", "stuff"]]
+        assert q.phrases == []
+        assert q.excluded == []
+        assert q.terms == []
+
+    def test_excluded_phrase_with_terms(self):
+        q = parse_query('billing -"deprecated stuff"')
+        assert q.terms == ["bill"]
+        assert q.excluded_phrases == [["deprecat", "stuff"]]
+        assert q.phrases == []
+
+    def test_unbalanced_excluded_phrase(self):
+        q = parse_query('-"foo bar')
+        assert q.excluded_phrases == [["foo", "bar"]]
+        assert q.phrases == []
+
+    def test_empty_excluded_phrase_is_noop(self):
+        q = parse_query('-""')
+        assert q.excluded_phrases == []
+        assert q.phrases == []
+        assert q.is_empty
+
+    def test_excluded_phrase_only_query_is_empty(self):
+        assert parse_query('-"deprecated stuff"').is_empty
+
     def test_unbalanced_quote_is_phrase(self):
         q = parse_query('foo "bar baz')
         assert q.terms == ["foo"]
@@ -215,6 +242,70 @@ class TestRanking:
         ids = [c.id for _, c in search_bundle(bundle, "graph -basics")]
         assert "alpha" not in ids
         assert "beta" in ids
+
+    def test_excluded_phrase_removes_hits(self, tmp_path: Path):
+        bundle = Bundle(tmp_path)
+        bundle.write_concept(
+            "good", {"title": "Billing setup"}, "How to set up billing."
+        )
+        bundle.write_concept(
+            "bad",
+            {"title": "Old billing notes"},
+            "deprecated stuff in billing.",
+        )
+        ids = [
+            c.id
+            for _, c in search_bundle(bundle, 'billing -"deprecated stuff"')
+        ]
+        assert ids == ["good"]
+
+    def test_excluded_phrase_only_query_returns_empty(self, tmp_path: Path):
+        bundle = Bundle(tmp_path)
+        bundle.write_concept(
+            "bad",
+            {"title": "Old billing notes"},
+            "deprecated stuff in billing.",
+        )
+        assert search_bundle(bundle, '-"deprecated stuff"') == []
+
+    def test_excluded_phrase_cannot_span_field_boundary(self, tmp_path: Path):
+        bundle = Bundle(tmp_path)
+        bundle.write_concept(
+            "boundary",
+            {"title": "Deep deprecated"},
+            "stuff and billing notes",
+        )
+        # "deprecated" ends the title, "stuff" opens the body: adjacent
+        # in the weighted token stream, but the phrase occurs in no one
+        # field, so the doc is NOT excluded.
+        ids = [
+            c.id
+            for _, c in search_bundle(bundle, 'billing -"deprecated stuff"')
+        ]
+        assert ids == ["boundary"]
+
+    def test_multiple_excluded_phrases_all_apply(self, tmp_path: Path):
+        bundle = Bundle(tmp_path)
+        bundle.write_concept(
+            "good", {"title": "Billing setup"}, "How to set up billing."
+        )
+        bundle.write_concept(
+            "bad-one",
+            {"title": "Old billing notes"},
+            "deprecated stuff in billing.",
+        )
+        bundle.write_concept(
+            "bad-two",
+            {"title": "Legacy billing"},
+            "archived material about billing.",
+        )
+        ids = [
+            c.id
+            for _, c in search_bundle(
+                bundle, 'billing -"deprecated stuff" -"archived material"'
+            )
+        ]
+        assert ids == ["good"]
 
     def test_idf_demotes_ubiquitous_terms(self, bundle: Bundle):
         # "zyxwvterm" is rare, "commonword" is everywhere: the rare-only

@@ -159,6 +159,10 @@ class Query:
     excluded: list[str] = field(default_factory=list)
     """Excluded terms (``-term``); documents containing any are dropped."""
 
+    excluded_phrases: list[list[str]] = field(default_factory=list)
+    """Excluded phrases (``-"exact phrase"``); a document is dropped
+    when any single field contains the phrase adjacently."""
+
     @property
     def is_empty(self) -> bool:
         """True when the query carries no include terms or phrases."""
@@ -169,13 +173,14 @@ def parse_query(query: str) -> Query:
     """Parse *query* into a :class:`Query`.
 
     Supports quoted phrases (``"knowledge graph"``), exclusions
-    (``-deprecated``), and bare terms. An unbalanced quote treats the rest
-    of the input as a phrase. Never raises: unparseable input yields an
-    empty :class:`Query`.
+    (``-deprecated``, ``-"exact phrase"``), and bare terms. An
+    unbalanced quote treats the rest of the input as a phrase. Never
+    raises: unparseable input yields an empty :class:`Query`.
     """
     q = Query()
     token: list[str] = []
     phrase: list[str] | None = None
+    phrase_excluded = False
 
     def emit(text: str, excluded: bool) -> None:
         text = text.strip()
@@ -187,23 +192,36 @@ def parse_query(query: str) -> Query:
         else:
             q.terms.extend(toks)
 
+    def emit_phrase(text: str) -> None:
+        toks = tokenize(text)
+        if not toks:
+            return
+        if phrase_excluded:
+            q.excluded_phrases.append(toks)
+        else:
+            q.phrases.append(toks)
+
     text_in = query or ""
     i, n = 0, len(text_in)
     while i < n:
         ch = text_in[i]
         if ch == '"':
             if phrase is not None:
-                toks = tokenize("".join(phrase))
-                if toks:
-                    q.phrases.append(toks)
+                emit_phrase("".join(phrase))
                 phrase = None
+                phrase_excluded = False
             else:
                 raw = "".join(token).strip()
                 token = []
-                if raw.startswith("-"):
+                if raw == "-":
+                    # `-"exact phrase"`: the `-` applies to the phrase.
+                    phrase_excluded = True
+                elif raw.startswith("-"):
                     emit(raw[1:], excluded=True)
+                    phrase_excluded = False
                 else:
                     emit(raw, excluded=False)
+                    phrase_excluded = False
                 phrase = []
             i += 1
             continue
@@ -225,9 +243,7 @@ def parse_query(query: str) -> Query:
     else:
         emit(raw, excluded=False)
     if phrase is not None:  # unbalanced quote: rest is a phrase
-        toks = tokenize("".join(phrase))
-        if toks:
-            q.phrases.append(toks)
+        emit_phrase("".join(phrase))
     return q
 
 
@@ -340,6 +356,15 @@ class SearchIndex:
         excluded_docs: set[int] = set()
         for term in parsed.excluded:
             excluded_docs.update(self._postings.get(term, {}))
+        for phrase in parsed.excluded_phrases:
+            # Adjacency is per field, same rule as include phrases:
+            # the phrase must occur inside one field's own tokens.
+            for doc_id, field_lists in enumerate(self._field_token_lists):
+                if any(
+                    _contains_phrase(field_tokens, phrase)
+                    for field_tokens in field_lists
+                ):
+                    excluded_docs.add(doc_id)
 
         include_terms = list(
             dict.fromkeys(

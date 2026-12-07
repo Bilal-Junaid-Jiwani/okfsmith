@@ -90,7 +90,9 @@ okfsmith search ./kb "exact phrase" -excluded term
   boundary, and a field's ranking weight never creates adjacency: a
   concept titled `Graph` does not match `"graph graph"`.
 - **Exclusions** (`-deprecated`) remove any concept whose text contains
-  the term.
+  the term. A quoted exclusion (`-"deprecated stuff"`) removes any
+  concept where the words appear *adjacent*, in order, inside a single
+  field — same per-field rule as phrases.
 
 An unbalanced quote never errors: the rest of the query is simply treated
 as a phrase.
