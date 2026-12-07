@@ -4,6 +4,31 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.12] — 2026-12-07 {#v0-41-12}
+
+### Fixed {#v0-41-12-fixed}
+
+- **`-"exact phrase"` search exclusions were silently inverted — they
+  returned only the documents the user asked to exclude.** `okfsmith
+  search` supports quoted phrases and `-term` exclusions, but the two
+  were never combined: `parse_query` dropped a bare `-` pending token
+  when a quote opened, so `-"deprecated stuff"` parsed as an *included*
+  phrase and `billing -"deprecated stuff"` returned exactly the
+  document containing "deprecated stuff" and nothing else. The parser
+  now carries the pending `-` into the phrase as
+  `Query.excluded_phrases`, and `SearchIndex.search` drops any document
+  where the phrase occurs adjacently inside a single field — the same
+  per-field rule as include phrases, so a phrase split across a field
+  boundary does not exclude, and `-"a"` (a stopword) stays a no-op
+  exactly like `-a`. An unbalanced `-"foo bar` is excluded the same
+  way, and an excluded-phrase-only query still returns `[]`, matching
+  the existing exclusions-only rule. `docs/searching.md` now documents
+  the quoted-exclusion syntax. Pinned by nine regression tests in
+  `tests/test_search.py` (parser: excluded phrase, with terms,
+  unbalanced, empty, excluded-only emptiness; search: exclusion
+  removes the hit, excluded-only returns empty, field-boundary span
+  does not exclude, multiple excluded phrases all apply).
+
 ## [0.41.11] — 2026-12-06 {#v0-41-11}
 
 ### Fixed {#v0-41-11-fixed}
