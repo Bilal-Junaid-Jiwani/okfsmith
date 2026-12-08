@@ -97,6 +97,11 @@ okfsmith search ./kb "exact phrase" -excluded term
 An unbalanced quote never errors: the rest of the query is simply treated
 as a phrase.
 
+The same syntax works in the chat REPL: `/search "exact phrase"
+--limit 5` and `/search billing -"deprecated stuff" --limit 5` keep
+their phrase meaning — quoted spans stay quoted when flags are present,
+so a phrase never silently degrades to bare terms.
+
 ## How the tokenizer works
 
 Every concept's text — and your query — goes through the same pipeline:

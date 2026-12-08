@@ -796,6 +796,55 @@ _SEARCH_USAGE = (
 _SEARCH_DEFAULT_LIMIT = 10
 
 
+def _strip_quotes(value: str) -> str:
+    """Strip one surrounding pair of double quotes from *value*.
+
+    Flag values arrive as source-form tokens (see
+    :func:`_split_search_arg`), so ``--type "human reviewed"`` yields
+    the token ``"human reviewed"`` — the quotes are syntax here, not
+    part of the value.
+    """
+    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        return value[1:-1]
+    return value
+
+
+def _split_search_arg(arg: str) -> list[str]:
+    """Split *arg* into whitespace-separated tokens, quotes kept in place.
+
+    Unlike :func:`shlex.split` this keeps the double quotes in the token
+    text: ``"refund policy"`` stays one token *with* its quotes, and
+    ``-"deprecated stuff"`` stays one token too. That matters because the
+    joined keywords are fed back to the search engine's
+    :func:`okfsmith.search.parse_query`, which only treats a span as a
+    phrase (or an excluded phrase) when the quotes are still there —
+    ``shlex`` stripped them, so ``/search "refund policy" --limit 5``
+    silently degraded to a bag-of-words search while the same phrase
+    without any flag (the legacy path, which passes the raw argument)
+    matched adjacently. An unbalanced quote runs to the end of the
+    input, matching the engine's own unbalanced-quote rule. Never raises.
+    """
+    tokens: list[str] = []
+    i, n = 0, len(arg)
+    while i < n:
+        while i < n and arg[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        start = i
+        while i < n and not arg[i].isspace():
+            if arg[i] == '"':
+                i += 1
+                while i < n and arg[i] != '"':
+                    i += 1
+                if i < n:  # closing quote
+                    i += 1
+            else:
+                i += 1
+        tokens.append(arg[start:i])
+    return tokens
+
+
 def _parse_search_arg(
     arg: str,
 ) -> (
@@ -808,17 +857,18 @@ def _parse_search_arg(
     ``--type <type>``, ``--tier <tier>`` and ``--limit <n>`` (``-n`` is
     the same flag, mirroring ``okfsmith search -n``) may appear anywhere
     in the argument (``--flag=<value>`` also works); everything else is
-    keywords, so quoted phrases survive via ``shlex``.
+    keywords. Quoted phrases and ``-"excluded phrase"`` spans keep their
+    quotes in the returned keywords, so the search engine still sees
+    them as phrases — a quoted phrase plus any flag used to lose its
+    quotes and silently degrade to bare terms. Flag values may
+    themselves be quoted (``--type "human reviewed"``).
     Returns ``(keywords, as_of, include_superseded, type_filter,
     tier_filter, limit)``, or all-``None`` when the argument is unusable
     (no keywords, a value flag with no value, or a ``--limit`` that is
     not a positive integer) — the caller prints the usage line in that
     case.
     """
-    try:
-        tokens = shlex.split(arg)
-    except ValueError:  # unbalanced quote — fall back to plain splitting
-        tokens = arg.split()
+    tokens = _split_search_arg(arg)
     keywords: list[str] = []
     as_of: str | None = None
     include_superseded = False
@@ -833,35 +883,35 @@ def _parse_search_arg(
         elif token == "--as-of":
             if i + 1 >= len(tokens):
                 return None, None, None, None, None, None
-            as_of = tokens[i + 1]
+            as_of = _strip_quotes(tokens[i + 1])
             i += 1
         elif token.startswith("--as-of="):
-            as_of = token[len("--as-of="):]
+            as_of = _strip_quotes(token[len("--as-of="):])
             if not as_of:
                 return None, None, None, None, None, None
         elif token == "--type":
             if i + 1 >= len(tokens):
                 return None, None, None, None, None, None
-            type_filter = tokens[i + 1]
+            type_filter = _strip_quotes(tokens[i + 1])
             i += 1
         elif token.startswith("--type="):
-            type_filter = token[len("--type="):]
+            type_filter = _strip_quotes(token[len("--type="):])
             if not type_filter:
                 return None, None, None, None, None, None
         elif token == "--tier":
             if i + 1 >= len(tokens):
                 return None, None, None, None, None, None
-            tier_filter = tokens[i + 1]
+            tier_filter = _strip_quotes(tokens[i + 1])
             i += 1
         elif token.startswith("--tier="):
-            tier_filter = token[len("--tier="):]
+            tier_filter = _strip_quotes(token[len("--tier="):])
             if not tier_filter:
                 return None, None, None, None, None, None
         elif token in ("--limit", "-n"):
             if i + 1 >= len(tokens):
                 return None, None, None, None, None, None
             try:
-                limit = int(tokens[i + 1])
+                limit = int(_strip_quotes(tokens[i + 1]))
             except ValueError:
                 return None, None, None, None, None, None
             if limit < 1:
@@ -870,7 +920,7 @@ def _parse_search_arg(
         elif token.startswith("--limit="):
             raw = token[len("--limit="):]
             try:
-                limit = int(raw)
+                limit = int(_strip_quotes(raw))
             except ValueError:
                 return None, None, None, None, None, None
             if limit < 1:

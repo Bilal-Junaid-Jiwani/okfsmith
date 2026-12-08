@@ -5,6 +5,30 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.41.13] - 2026-12-08
+
+### Fixed
+
+- **Quoted phrases in the chat REPL's `/search` silently degraded to
+  bare terms whenever any flag was present.** `/search "refund policy"
+  --limit 5` (or `--as-of`, `--type`, `--tier`) stripped the quotes
+  while splitting the arguments (`shlex.split`), so the phrase matched
+  any document containing both words anywhere — the scattered-words
+  document matched — while the same phrase with no flag took the legacy
+  path, which passes the raw argument through and matched adjacently.
+  The same stripping broke `-"exact phrase"` exclusions with a flag:
+  `-"deprecated stuff"` became a `-deprecated` term exclusion plus a
+  spurious `stuff` include term. The argument splitter now keeps the
+  quotes in place in keyword tokens (flag values may still be quoted
+  and are unquoted when consumed), so the keywords fed to the search
+  engine parse exactly as typed, matching the CLI and MCP behavior and
+  the engine's own unbalanced-quote rule. Pinned by four parser tests
+  and three end-to-end `/search` tests in
+  `tests/test_chat_temporal.py` (quoted phrase with/without a flag
+  matches the adjacent document only; excluded phrase with a flag
+  excludes; quoted flag values unquote; unbalanced quote keeps the
+  rest as keywords). `docs/searching.md` notes the chat parity.
+
 ## [0.41.12] - 2026-12-07
 
 ### Fixed

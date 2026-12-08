@@ -91,9 +91,55 @@ class TestParseSearchArg:
         )
 
     def test_quoted_phrase_survives(self) -> None:
+        # The quotes stay in the keywords: the search engine only treats
+        # a span as a phrase while the quotes are there, so stripping
+        # them (the old shlex behaviour) silently degraded a phrase
+        # search to bare terms whenever any flag was present.
         assert _parse_search_arg('"refund policy" --as-of 2026-10-01') == (
-            "refund policy",
+            '"refund policy"',
             "2026-10-01",
+            False,
+            None,
+            None,
+            None,
+        )
+
+    def test_excluded_phrase_survives(self) -> None:
+        assert _parse_search_arg(
+            'billing -"deprecated stuff" --limit 5'
+        ) == (
+            'billing -"deprecated stuff"',
+            None,
+            False,
+            None,
+            None,
+            5,
+        )
+
+    def test_quoted_flag_values_are_unquoted(self) -> None:
+        assert _parse_search_arg('refund --type "human reviewed"') == (
+            "refund",
+            None,
+            False,
+            "human reviewed",
+            None,
+            None,
+        )
+        assert _parse_search_arg('refund --as-of="2026-10-01"') == (
+            "refund",
+            "2026-10-01",
+            False,
+            None,
+            None,
+            None,
+        )
+
+    def test_unbalanced_quote_keeps_rest_as_keywords(self) -> None:
+        # Matches the engine's unbalanced-quote rule (the rest of the
+        # input is one phrase); never a crash, never a swallowed flag.
+        assert _parse_search_arg('"refund policy --limit 5') == (
+            '"refund policy --limit 5',
+            None,
             False,
             None,
             None,
@@ -412,3 +458,76 @@ class TestSlashSearchLimit:
     def test_help_lists_limit_flag(self, filter_session: ChatSession) -> None:
         filter_session.handle_slash("/help")
         assert "--limit" in _out(filter_session)
+
+
+def _write_phrase_bundle(kb: Path) -> None:
+    """Adjacent vs scattered phrase words, plus an excludable phrase."""
+    bundle = Bundle(kb)
+    bundle.write_concept(
+        "adjacent",
+        {"title": "Adjacent", "type": "policy"},
+        "Our refund policy covers returns within thirty days.",
+    )
+    bundle.write_concept(
+        "scattered",
+        {"title": "Scattered", "type": "policy"},
+        "Refunds are handled by support. The policy document lives "
+        "elsewhere, far apart in this text " + "filler " * 40
+        + "and policy appears again here.",
+    )
+    bundle.write_concept(
+        "deprecated-doc",
+        {"title": "Deprecated billing", "type": "guide"},
+        "Billing guide. deprecated stuff is mentioned here.",
+    )
+    bundle.write_concept(
+        "billing-clean",
+        {"title": "Billing clean", "type": "guide"},
+        "Billing guide for invoices.",
+    )
+
+
+@pytest.fixture()
+def phrase_session(tmp_path: Path) -> ChatSession:
+    kb = tmp_path / "kb"
+    _write_phrase_bundle(kb)
+    console = Console(file=io.StringIO(), width=100)
+    return ChatSession(Bundle.load(kb), kb, backend=None, console=console)
+
+
+class TestSlashSearchPhrases:
+    """Quoted phrases keep phrase meaning when a flag is present (0.41.13).
+
+    ``/search "refund policy" --limit 5`` used to strip the quotes while
+    splitting the arguments (``shlex``), so the phrase silently degraded
+    to bare terms and the scattered document matched — while the same
+    phrase with no flag (the legacy path, raw argument) matched
+    adjacently. The same applied to ``-"excluded phrase"`` spans, which
+    degraded to a term exclusion plus a spurious include term.
+    """
+
+    def test_quoted_phrase_with_flag_matches_adjacent_only(
+        self, phrase_session: ChatSession
+    ) -> None:
+        phrase_session.handle_slash('/search "refund policy" --limit 5')
+        out = _out(phrase_session)
+        assert "adjacent" in out
+        assert "scattered" not in out
+
+    def test_quoted_phrase_without_flag_matches_adjacent_only(
+        self, phrase_session: ChatSession
+    ) -> None:
+        phrase_session.handle_slash('/search "refund policy"')
+        out = _out(phrase_session)
+        assert "adjacent" in out
+        assert "scattered" not in out
+
+    def test_excluded_phrase_with_flag_excludes(
+        self, phrase_session: ChatSession
+    ) -> None:
+        phrase_session.handle_slash(
+            '/search billing -"deprecated stuff" --limit 5'
+        )
+        out = _out(phrase_session)
+        assert "billing-clean" in out
+        assert "deprecated-doc" not in out
