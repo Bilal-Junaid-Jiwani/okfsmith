@@ -97,6 +97,11 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-41-14">[0.41.14] — 2026-12-09</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-14-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-41-13">[0.41.13] — 2026-12-08</a>
 <ul class="toc-sub">
 <li><a href="#v0-41-13-fixed">Fixed</a></li>
@@ -576,7 +581,13 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-41-13">[0.41.13] — 2026-12-08</h2>
+        <h2 id="v0-41-14">[0.41.14] — 2026-12-09</h2>
+<h3 id="v0-41-14-fixed">Fixed</h3>
+<ul>
+<li><strong>Deleting a concept left its (now empty) folder behind forever.</strong> <code>Bundle.delete_concept</code> unlinked the <code>.md</code> file but never pruned the parent directories, so every <code>okfsmith sync</code> removal of the last concept in a subdirectory left an empty folder in the bundle — and repeated syncs accumulated dead directories. Deletion now prunes empty ancestors bottom-up, stopping at the first directory that still holds anything (another concept, a non-concept file) and never touching the bundle root or a symlinked parent. Pinned by three unit tests in <code>tests/test_sync.py</code> (nested empty dirs pruned, dir kept while a sibling lives there, dir kept when it holds a non-concept file) plus an end-to-end assertion in the sync-removal test that the removed concept's subdirectory is gone.
+</li>
+</ul>
+<h2 id="v0-41-13">[0.41.13] — 2026-12-08</h2>
 <h3 id="v0-41-13-fixed">Fixed</h3>
 <ul>
 <li><strong>Quoted phrases in the chat REPL's <code>/search</code> silently degraded to bare terms whenever any flag was present.</strong> <code>/search "refund policy" --limit 5</code> (or <code>--as-of</code>, <code>--type</code>, <code>--tier</code>) stripped the quotes while splitting the arguments (<code>shlex.split</code>), so the phrase matched any document containing both words anywhere — the scattered-words document matched — while the same phrase with no flag took the legacy path, which passes the raw argument through and matched adjacently. The same stripping broke <code>-"exact phrase"</code> exclusions with a flag: <code>-"deprecated stuff"</code> became a <code>-deprecated</code> term exclusion plus a spurious <code>stuff</code> include term. The argument splitter now keeps the quotes in place in keyword tokens (flag values may still be quoted and are unquoted when consumed), so the keywords fed to the search engine parse exactly as typed, matching the CLI and MCP behavior and the engine's own unbalanced-quote rule. Pinned by four parser tests and three end-to-end <code>/search</code> tests in <code>tests/test_chat_temporal.py</code> (quoted phrase with/without a flag matches the adjacent document only; excluded phrase with a flag excludes; quoted flag values unquote; unbalanced quote keeps the rest as keywords). <code>docs/searching.md</code> notes the chat parity.
@@ -1380,6 +1391,11 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-41-14">[0.41.14] — 2026-12-09</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-14-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-41-13">[0.41.13] — 2026-12-08</a>
 <ul class="toc-sub">
 <li><a href="#v0-41-13-fixed">Fixed</a></li>

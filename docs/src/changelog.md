@@ -4,6 +4,23 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.14] — 2026-12-09 {#v0-41-14}
+
+### Fixed {#v0-41-14-fixed}
+
+- **Deleting a concept left its (now empty) folder behind forever.**
+  `Bundle.delete_concept` unlinked the `.md` file but never pruned the
+  parent directories, so every `okfsmith sync` removal of the last
+  concept in a subdirectory left an empty folder in the bundle — and
+  repeated syncs accumulated dead directories. Deletion now prunes
+  empty ancestors bottom-up, stopping at the first directory that
+  still holds anything (another concept, a non-concept file) and never
+  touching the bundle root or a symlinked parent. Pinned by three
+  unit tests in `tests/test_sync.py` (nested empty dirs pruned, dir
+  kept while a sibling lives there, dir kept when it holds a
+  non-concept file) plus an end-to-end assertion in the sync-removal
+  test that the removed concept's subdirectory is gone.
+
 ## [0.41.13] — 2026-12-08 {#v0-41-13}
 
 ### Fixed {#v0-41-13-fixed}

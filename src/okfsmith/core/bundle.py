@@ -273,6 +273,14 @@ class Bundle:
         inside the bundle root and must not be a symlink; anything else
         (unknown id, escaping path, symlink, unlink failure) returns
         ``False`` instead of raising, so batch deletions never abort midway.
+
+        Deleting the last concept in a subdirectory also prunes the
+        now-empty parent directories, up to (never including) the bundle
+        root — otherwise every sync removal leaves an empty folder behind
+        and the bundle accumulates dead directories. A directory that
+        still holds anything (another concept, a non-concept file) is left
+        alone, as is a symlinked parent. Pruning never raises: a removal
+        that already succeeded is not undone by a pruning failure.
         """
         concept = self._concepts.get(concept_id)
         if concept is None:
@@ -293,4 +301,27 @@ class Bundle:
         except OSError:
             return False
         self._concepts.pop(concept_id, None)
+        self._prune_empty_parents(resolved.parent)
         return True
+
+    def _prune_empty_parents(self, start: Path) -> None:
+        """Remove empty ancestor directories of *start*, stopping at the root.
+
+        Walks upward from *start* (already resolved, so no component is a
+        symlink): each directory is removed only while it is empty
+        (``rmdir`` refuses a non-empty one, which stops the walk), and the
+        walk never touches the bundle root itself. Never raises.
+        """
+        parent = start
+        while parent != self.root:
+            try:
+                parent.relative_to(self.root)
+            except ValueError:
+                return
+            if parent.is_symlink() or not parent.is_dir():
+                return
+            try:
+                parent.rmdir()
+            except OSError:
+                return
+            parent = parent.parent

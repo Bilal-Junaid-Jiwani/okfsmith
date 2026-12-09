@@ -139,6 +139,9 @@ def test_sync_deleted_file_removes_concepts(synced):
     assert "1 removed" in result.output
     assert "removed 1 concept(s)" in result.output
     assert len(_concept_ids(synced.bundle)) == 1
+    # The removed concept lived in its own subdir (b/b); the empty dir
+    # goes with it instead of lingering in the bundle.
+    assert not (synced.bundle / "b").exists()
     saved = _state(synced.bundle)
     assert len(saved["sources"]) == 1
     # validate still passes with the state file present.
@@ -791,6 +794,40 @@ def test_delete_concept_removes_and_unregisters(tmp_path):
     assert target.get("t/c") is None
     assert target.delete_concept("t/c") is False  # idempotent
     assert target.delete_concept("nope/none") is False
+
+
+def test_delete_concept_prunes_empty_parent_dirs(tmp_path):
+    bundle = tmp_path / "kb"
+    runner.invoke(app, ["init", str(bundle)], env=WIDE)
+    target = Bundle.load(bundle)
+    target.write_concept("a/b/c", {"type": "Note", "title": "C"}, "body")
+    assert target.delete_concept("a/b/c") is True
+    # Every now-empty ancestor goes, bottom-up; the root itself stays.
+    assert not (bundle / "a").exists()
+    assert bundle.exists()
+
+
+def test_delete_concept_keeps_parent_with_sibling(tmp_path):
+    bundle = tmp_path / "kb"
+    runner.invoke(app, ["init", str(bundle)], env=WIDE)
+    target = Bundle.load(bundle)
+    target.write_concept("t/c1", {"type": "Note", "title": "C1"}, "body")
+    target.write_concept("t/c2", {"type": "Note", "title": "C2"}, "body")
+    assert target.delete_concept("t/c1") is True
+    assert (bundle / "t").is_dir()  # sibling still lives there
+    assert target.delete_concept("t/c2") is True
+    assert not (bundle / "t").exists()  # last one out prunes the dir
+
+
+def test_delete_concept_keeps_parent_with_other_files(tmp_path):
+    bundle = tmp_path / "kb"
+    runner.invoke(app, ["init", str(bundle)], env=WIDE)
+    target = Bundle.load(bundle)
+    target.write_concept("t/c", {"type": "Note", "title": "C"}, "body")
+    (bundle / "t" / "keep.txt").write_text("not a concept", encoding="utf-8")
+    assert target.delete_concept("t/c") is True
+    assert (bundle / "t").is_dir()  # non-concept file keeps the dir
+    assert (bundle / "t" / "keep.txt").exists()
 
 
 def test_delete_concept_confined_to_bundle(tmp_path):
