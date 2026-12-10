@@ -4,6 +4,27 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.15] — 2026-12-10 {#v0-41-15}
+
+### Added {#v0-41-15-added}
+
+- **The MCP server's "skills never take the server down" guarantee is
+  now pinned by tests.** `attach_bundled_skills` promises that a
+  missing skill directory, a FastMCP older than 4.2, or an invalid
+  bundled skill only logs a warning while the nine read tools still
+  register — but only the missing-directory and `__pycache__`
+  filtering branches had tests; the other degradation paths were
+  untested (the module sat at 24% coverage). Four tests in
+  `tests/test_mcp_skills.py` now cover them: an empty skills root and
+  a folder without `SKILL.md` both degrade to `False` with the server
+  still building, an invalid skill is skipped while a valid sibling
+  is still published over `skills/list`, and a FastMCP without the
+  skills provider (simulated by making `fastmcp.skills`
+  unimportable) degrades the same way. `src/okfsmith/mcp_server/
+  skills.py` is now at 100% coverage. No behavior change — the
+  degradation paths were verified to already work before pinning
+  them.
+
 ## [0.41.14] — 2026-12-09 {#v0-41-14}
 
 ### Fixed {#v0-41-14-fixed}

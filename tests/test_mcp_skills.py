@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -225,3 +227,68 @@ def test_pycache_bytecode_is_not_served_as_skill_content(tmp_path, monkeypatch):
         assert not any("__pycache__" in uri for uri in uris)
 
     _run(check())
+
+
+def test_empty_skills_root_degrades_gracefully(tmp_path, monkeypatch):
+    """A skills directory with no skill folders must not take the server down."""
+    import okfsmith.mcp_server.skills as skills_mod
+
+    root = tmp_path / "skills"
+    root.mkdir()
+    monkeypatch.setattr(skills_mod, "bundled_skills_root", lambda: root)
+    server = build_server(FIXTURE_BUNDLE)
+    assert attach_bundled_skills(server) is False
+    # The nine read tools still register and the server still builds.
+    registered = _run(server._list_tools())
+    assert len(registered) == 9
+
+
+def test_folder_without_skill_md_is_ignored(tmp_path, monkeypatch):
+    """A folder without SKILL.md is not a skill; alone it means no skills."""
+    import okfsmith.mcp_server.skills as skills_mod
+
+    root = tmp_path / "skills"
+    (root / "not-a-skill").mkdir(parents=True)
+    (root / "not-a-skill" / "notes.txt").write_text("just notes\n", encoding="utf-8")
+    monkeypatch.setattr(skills_mod, "bundled_skills_root", lambda: root)
+    server = build_server(FIXTURE_BUNDLE)
+    assert attach_bundled_skills(server) is False
+    registered = _run(server._list_tools())
+    assert len(registered) == 9
+
+
+def test_invalid_skill_skipped_but_valid_sibling_serves(tmp_path, monkeypatch):
+    """One bad bundled skill must not hide a good one.
+
+    A skill whose SKILL.md fails Agent Skills validation is skipped with a
+    warning; the valid sibling is still published over skills/list.
+    """
+    import okfsmith.mcp_server.skills as skills_mod
+
+    root = tmp_path / "skills"
+    shutil.copytree(_skill_dir(), root / "okfsmith-build")
+    bad = root / "bad-skill"
+    bad.mkdir()
+    (bad / "SKILL.md").write_text("no frontmatter at all\n", encoding="utf-8")
+    monkeypatch.setattr(skills_mod, "bundled_skills_root", lambda: root)
+
+    async def check():
+        server = build_server(FIXTURE_BUNDLE)
+        skills = await _list_skills(server)
+        assert [s.uri for s in skills] == [BUNDLED_SKILL_URI]
+
+    _run(check())
+
+
+def test_old_fastmcp_degrades_gracefully(monkeypatch):
+    """A FastMCP without the skills provider must not take the server down.
+
+    Simulates fastmcp < 4.2 by making ``fastmcp.skills`` unimportable:
+    attach returns False and the nine read tools still register.
+    """
+    monkeypatch.setitem(sys.modules, "fastmcp.skills", None)
+    monkeypatch.setitem(sys.modules, "fastmcp.skills.provider", None)
+    server = build_server(FIXTURE_BUNDLE)
+    assert attach_bundled_skills(server) is False
+    registered = _run(server._list_tools())
+    assert len(registered) == 9
