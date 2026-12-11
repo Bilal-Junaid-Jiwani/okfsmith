@@ -5,6 +5,27 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.41.16] - 2026-12-11
+
+### Fixed
+
+- **A corrupt lock file naming an invalid PID could wedge or crash
+  ingest and sync.** Both lock staleness checks (the dedup manifest
+  lock in `parsers/dedup.py` and the sync lock in `core/sync.py`)
+  parsed the lock's first token as a PID and probed it with
+  `os.kill(pid, 0)` without validating it. A lock containing `0`
+  probed the caller's own process group and looked alive forever —
+  every manifest record waited out the 30-second lock timeout, and
+  the sync lock was never reclaimable — while a number too large
+  for a C long (e.g. `99999999999999999999`) raised `OverflowError`
+  straight out of `record_ingested` / `acquire_sync_lock`. Invalid
+  PIDs (zero, negative, or overflowing) are now treated like any
+  other unreadable lock: the existing age check decides, so an old
+  corrupt lock is reclaimed and a fresh one is still respected.
+  Pinned by parametrized tests in `tests/test_parsers.py` and
+  `tests/test_sync_lock_safety.py` (old invalid-PID locks reclaimed
+  end-to-end, fresh ones refused).
+
 ## [0.41.15] - 2026-12-10
 
 ### Added

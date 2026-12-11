@@ -107,6 +107,33 @@ def test_acquire_refuses_unreadable_lock_while_fresh(tmp_path):
     assert lock.read_text(encoding="utf-8").strip().split()[0] == "not-a-pid"
 
 
+@pytest.mark.parametrize("content", ["0\n", "-5\n", "99999999999999999999\n"])
+def test_acquire_reclaims_invalid_pid_lock_once_old(tmp_path, content):
+    """A corrupt lock naming no real holder follows the unreadable rule.
+
+    Pre-fix, "0" probed our own process group via os.kill(0, 0) and
+    looked alive forever, and a PID too large for a C long raised
+    OverflowError out of acquire_sync_lock instead of reclaiming.
+    """
+    bundle = _init_bundle(tmp_path)
+    lock = _lock_file(bundle)
+    _write_lock(lock, content, age_seconds=_LOCK_STALE_SECONDS + 60)
+    release = core_sync.acquire_sync_lock(Bundle.load(bundle))
+    assert lock.read_text(encoding="utf-8").strip().split()[0] == str(os.getpid())
+    release()
+    assert not lock.exists()
+
+
+@pytest.mark.parametrize("content", ["0\n", "-5\n", "99999999999999999999\n"])
+def test_acquire_refuses_invalid_pid_lock_while_fresh(tmp_path, content):
+    bundle = _init_bundle(tmp_path)
+    lock = _lock_file(bundle)
+    _write_lock(lock, content)  # fresh: age check has not passed yet
+    with pytest.raises(SyncLockedError, match="already running"):
+        core_sync.acquire_sync_lock(Bundle.load(bundle))
+    assert lock.read_text(encoding="utf-8") == content
+
+
 def test_release_removes_only_own_lock(tmp_path):
     bundle = _init_bundle(tmp_path)
     lock = _lock_file(bundle)

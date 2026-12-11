@@ -366,6 +366,40 @@ def test_manifest_corrupt_is_empty(tmp_path: Path):
     assert dedup.already_ingested(bundle, "0" * 64) is False
 
 
+@pytest.mark.parametrize("content", ["0\n", "-5\n", "99999999999999999999\n"])
+def test_manifest_lock_with_invalid_pid_is_reclaimed_when_old(tmp_path: Path, content):
+    """A corrupt manifest lock naming no real holder must not wedge ingest.
+
+    Pre-fix, "0" probed our own process group via os.kill(0, 0) and looked
+    alive forever (every record waited out the lock timeout), and a PID
+    too large for a C long raised OverflowError out of record_ingested.
+    Invalid PIDs are unreadable locks: the age check decides.
+    """
+    import os
+    import time
+
+    bundle = Bundle(tmp_path / "bundle")
+    lock = dedup.manifest_path(bundle).parent / dedup.MANIFEST_LOCK_FILENAME
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text(content, encoding="utf-8")
+    old = time.time() - 3600
+    os.utime(lock, (old, old))
+    assert dedup._manifest_lock_is_stale(lock) is True
+    dedup.record_ingested(bundle, "0" * 64, "notes.docx")
+    assert dedup.already_ingested(bundle, "0" * 64) is True
+    assert not lock.exists()  # reclaimed, then released normally
+
+
+@pytest.mark.parametrize("content", ["0\n", "-5\n", "99999999999999999999\n"])
+def test_manifest_lock_with_invalid_pid_is_not_stale_when_fresh(tmp_path: Path, content):
+    """Fresh invalid-PID locks follow the unreadable rule: not yet stale."""
+    bundle = Bundle(tmp_path / "bundle")
+    lock = dedup.manifest_path(bundle).parent / dedup.MANIFEST_LOCK_FILENAME
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text(content, encoding="utf-8")
+    assert dedup._manifest_lock_is_stale(lock) is False
+
+
 def test_record_ingested_concurrent_no_lost_records(tmp_path: Path):
     """Regression (audit F1): parallel record_ingested calls into one bundle
     must not lose records or tear the manifest.

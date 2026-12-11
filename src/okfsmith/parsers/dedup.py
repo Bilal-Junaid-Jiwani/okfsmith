@@ -99,14 +99,20 @@ def _manifest_lock_is_stale(path: Path) -> bool:
         pid = int(path.read_text(encoding="utf-8").strip().split()[0])
     except (OSError, ValueError, IndexError):
         return age > _LOCK_STALE_SECONDS
+    if pid <= 0:
+        # Not a holder: os.kill(0/-n, 0) probes a process *group*, so a
+        # corrupt "0" lock would look alive forever. Treat as unreadable.
+        return age > _LOCK_STALE_SECONDS
     if pid == os.getpid():
         return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return True  # dead PID: holder is gone
-    except OSError:
-        return age > _LOCK_STALE_SECONDS  # cannot signal: age decides
+    except (OSError, OverflowError):
+        # Cannot signal, or the number is too large to be a PID at all
+        # (OverflowError from the C conversion): age decides, never crash.
+        return age > _LOCK_STALE_SECONDS
     return False  # PID alive: never steal
 
 
