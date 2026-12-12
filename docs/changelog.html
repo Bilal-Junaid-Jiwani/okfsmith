@@ -97,6 +97,11 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-41-17">[0.41.17] — 2026-12-12</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-17-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-41-16">[0.41.16] — 2026-12-11</a>
 <ul class="toc-sub">
 <li><a href="#v0-41-16-fixed">Fixed</a></li>
@@ -591,7 +596,16 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-41-16">[0.41.16] — 2026-12-11</h2>
+        <h2 id="v0-41-17">[0.41.17] — 2026-12-12</h2>
+<h3 id="v0-41-17-fixed">Fixed</h3>
+<ul>
+<li><strong>A fenced code block could end early during ingest sectioning, splitting a section at a <code>#</code> line that was still code — and swallowing the next real heading.</strong> The sectioner toggled its in-fence flag on <em>any</em> fence-looking line, ignoring the fence character and run length. So the standard way to document Markdown itself — a ```<code> </code>``<code> </code>``<code> fence wrapping a </code>``<code> </code>`<code> </code>``<code> example — closed at the inner </code>``<code> </code>`<code> </code>``<code>, and a </code># comment<code> inside the example became a section of its own; a </code>~~~` line inside a
+</li>
+</ul>
+<pre class="codeblock" data-lang="` ``` ```` block (or a would-be closer carrying an info string,"><code>
+</code></pre>
+<p>fence re-opened a phantom block and the next genuine heading was eaten as code. Fence tracking now follows CommonMark: a block only closes on a run of the same character at least as long as the opening run with nothing after it but whitespace, a longer run closes a shorter opener, and a backtick fence whose info string contains a backtick is not a fence at all. Pinned by four tests in <code>tests/test_parsers.py</code> (nested longer fence, other-character line inside a block, info-carrying would-be closer, longer-run close plus backtick-in-info).</p>
+<h2 id="v0-41-16">[0.41.16] — 2026-12-11</h2>
 <h3 id="v0-41-16-fixed">Fixed</h3>
 <ul>
 <li><strong>A corrupt lock file naming an invalid PID could wedge or crash ingest and sync.</strong> Both lock staleness checks (the dedup manifest lock in <code>parsers/dedup.py</code> and the sync lock in <code>core/sync.py</code>) parsed the lock's first token as a PID and probed it with <code>os.kill(pid, 0)</code> without validating it. A lock containing <code>0</code> probed the caller's own process group and looked alive forever — every manifest record waited out the 30-second lock timeout, and the sync lock was never reclaimable — while a number too large for a C long (e.g. <code>99999999999999999999</code>) raised <code>OverflowError</code> straight out of <code>record_ingested</code> / <code>acquire_sync_lock</code>. Invalid PIDs (zero, negative, or overflowing) are now treated like any other unreadable lock: the existing age check decides, so an old corrupt lock is reclaimed and a fresh one is still respected. Pinned by parametrized tests in <code>tests/test_parsers.py</code> and <code>tests/test_sync_lock_safety.py</code> (old invalid-PID locks reclaimed end-to-end, fresh ones refused).
@@ -1413,6 +1427,11 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-41-17">[0.41.17] — 2026-12-12</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-17-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-41-16">[0.41.16] — 2026-12-11</a>
 <ul class="toc-sub">
 <li><a href="#v0-41-16-fixed">Fixed</a></li>

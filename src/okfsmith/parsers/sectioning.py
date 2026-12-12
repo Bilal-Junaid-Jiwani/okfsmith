@@ -19,7 +19,15 @@ from dataclasses import dataclass, field
 TOO_SMALL_CHARS = 1000
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+# A fence is a run of 3+ backticks or 3+ tildes plus an optional info
+# string. The run's character and length matter (CommonMark): a fence
+# only closes on a run of the *same* character at least as long as the
+# opening run, with nothing after it but whitespace. Toggling on any
+# fence-looking line let a ``` example inside a ```` fence (or a ~~~
+# line inside a ``` fence) end the block early, so a ``#`` line that
+# was still code split a section — and the real closing fence then
+# re-opened a phantom block that swallowed the next real heading.
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
 @dataclass
@@ -79,7 +87,8 @@ def section(parsed, min_chars: int = TOO_SMALL_CHARS) -> DocumentSections:
 
     sections: list[Section] = []
     current: _OpenSection | None = None
-    in_fence = False
+    # Open fence as (character, run length); None when not in a fence.
+    fence: tuple[str, int] | None = None
 
     def new_section(title: str, level: int, page: int) -> None:
         nonlocal current
@@ -87,10 +96,21 @@ def section(parsed, min_chars: int = TOO_SMALL_CHARS) -> DocumentSections:
         current = _OpenSection(title=title, level=level, lines=[], pages={page})
 
     for page_no, line in lines:
-        fence = _FENCE_RE.match(line)
-        if fence:
-            in_fence = not in_fence
-        heading = _HEADING_RE.match(line) if not in_fence else None
+        fence_match = _FENCE_RE.match(line)
+        if fence is None:
+            if fence_match and not (
+                fence_match.group(1).startswith("`") and "`" in fence_match.group(2)
+            ):
+                # Opening fence. A backtick fence's info string may not
+                # itself contain a backtick (CommonMark) — such a line
+                # is ordinary text, not a fence.
+                run = fence_match.group(1)
+                fence = (run[0], len(run))
+        elif fence_match:
+            run, info = fence_match.group(1), fence_match.group(2)
+            if run[0] == fence[0] and len(run) >= fence[1] and not info.strip():
+                fence = None
+        heading = _HEADING_RE.match(line) if fence is None else None
         if heading:
             new_section(heading.group(2).strip(), len(heading.group(1)), page_no)
             continue

@@ -254,6 +254,65 @@ def test_sectioning_headings_and_code_blocks():
     assert result.sections[0].page_span == (1, 1)
 
 
+def test_sectioning_longer_fence_contains_shorter_fence_example():
+    # A ```` fence wrapping a ``` example (the standard way to document
+    # Markdown itself): the inner ``` lines are content, not closers, so
+    # the ``#`` line between them must not split a section.
+    text = (
+        "# Alpha\n\n"
+        "````markdown\n```\n# not a heading\n```\n````\n\n"
+        "# Beta\n\nBody of beta.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Alpha", 1), ("Beta", 1)]
+    assert "# not a heading" in result.sections[0].text
+
+
+def test_sectioning_other_fence_char_does_not_close():
+    # A ~~~ line inside a ``` block is content. Toggling on it used to
+    # split at the ``#`` line and then treat the real ``` closer as a
+    # new opening fence, swallowing the next real heading entirely.
+    text = (
+        "# Alpha\n\n"
+        "```\n~~~\n# not a heading\n```\n\n"
+        "# Beta\n\nBody of beta.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Alpha", 1), ("Beta", 1)]
+    assert "# not a heading" in result.sections[0].text
+
+
+def test_sectioning_closing_fence_with_info_does_not_close():
+    # Only whitespace may follow a closing fence; "``` python" inside a
+    # block is content (CommonMark), so the ``#`` line after it is code.
+    text = (
+        "# Alpha\n\n"
+        "```python\ncode\n``` python\n# not a heading\n```\n\n"
+        "# Beta\n\nBody of beta.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Alpha", 1), ("Beta", 1)]
+    assert "# not a heading" in result.sections[0].text
+
+
+def test_sectioning_longer_run_closes_and_backtick_info_is_not_a_fence():
+    # A longer run closes a shorter opening fence; and a backtick fence
+    # whose info string contains a backtick is not a fence at all, so a
+    # heading after it still splits.
+    text = (
+        "# Alpha\n\n"
+        "```\n# not a heading\n````\n\n"
+        "```a`b\n\n"
+        "# Beta\n\nBody of beta.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Alpha", 1), ("Beta", 1)]
+
+
 def test_sectioning_tables_attached_and_page_span():
     pages = [
         Page(number=1, text="# One\n\nfirst", tables=[[["a"]]]),

@@ -4,6 +4,30 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.17] — 2026-12-12 {#v0-41-17}
+
+### Fixed {#v0-41-17-fixed}
+
+- **A fenced code block could end early during ingest sectioning,
+  splitting a section at a `#` line that was still code — and
+  swallowing the next real heading.** The sectioner toggled its
+  in-fence flag on *any* fence-looking line, ignoring the fence
+  character and run length. So the standard way to document Markdown
+  itself — a ```` ```` ```` fence wrapping a ```` ``` ```` example —
+  closed at the inner ```` ``` ````, and a `# comment` inside the
+  example became a section of its own; a `~~~` line inside a
+  ```` ``` ```` block (or a would-be closer carrying an info string,
+  ```` ``` python ````) did the same, after which the real closing
+  fence re-opened a phantom block and the next genuine heading was
+  eaten as code. Fence tracking now follows CommonMark: a block only
+  closes on a run of the same character at least as long as the
+  opening run with nothing after it but whitespace, a longer run
+  closes a shorter opener, and a backtick fence whose info string
+  contains a backtick is not a fence at all. Pinned by four tests in
+  `tests/test_parsers.py` (nested longer fence, other-character line
+  inside a block, info-carrying would-be closer, longer-run close
+  plus backtick-in-info).
+
 ## [0.41.16] — 2026-12-11 {#v0-41-16}
 
 ### Fixed {#v0-41-16-fixed}
