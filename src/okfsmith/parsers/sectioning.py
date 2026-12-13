@@ -18,7 +18,23 @@ from dataclasses import dataclass, field
 
 TOO_SMALL_CHARS = 1000
 
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+# CommonMark ATX heading: up to three leading spaces (four or more is an
+# indented code block), 1-6 hashes, then either end-of-line or whitespace
+# plus the title. The optional closing sequence is stripped separately in
+# _heading_title because it must be preceded by whitespace — the old
+# trailing ``#*`` in this pattern ate the ``#`` in ``## C#``, titling the
+# section "C", and the anchored ``^#`` missed indented headings entirely.
+_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
+_CLOSING_HASHES_RE = re.compile(r"(?:^|[ \t])#+[ \t]*$")
+
+
+def _heading_title(raw: str | None) -> str:
+    """Title text with a CommonMark closing sequence removed.
+
+    ``## Title ##`` -> ``Title`` and ``## ##`` -> ``""``, but a ``#``
+    glued to the title (``## C#``) is part of the title and stays.
+    """
+    return _CLOSING_HASHES_RE.sub("", raw or "").strip()
 # A fence is a run of 3+ backticks or 3+ tildes plus an optional info
 # string. The run's character and length matter (CommonMark): a fence
 # only closes on a run of the *same* character at least as long as the
@@ -112,7 +128,7 @@ def section(parsed, min_chars: int = TOO_SMALL_CHARS) -> DocumentSections:
                 fence = None
         heading = _HEADING_RE.match(line) if fence is None else None
         if heading:
-            new_section(heading.group(2).strip(), len(heading.group(1)), page_no)
+            new_section(_heading_title(heading.group(2)), len(heading.group(1)), page_no)
             continue
         if current is None:
             # Preamble before any heading.

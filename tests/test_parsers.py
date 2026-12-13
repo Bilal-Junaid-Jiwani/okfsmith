@@ -313,6 +313,35 @@ def test_sectioning_longer_run_closes_and_backtick_info_is_not_a_fence():
     assert titles == [("Alpha", 1), ("Beta", 1)]
 
 
+def test_sectioning_heading_title_keeps_glued_hash():
+    # A closing sequence must be preceded by whitespace (CommonMark):
+    # "## C#" is a section about C#, not a section titled "C". A real
+    # closing sequence ("## Title ##") is still stripped.
+    text = (
+        "## C#\n\nBody.\n\n"
+        "## F# notes ##\n\nMore.\n\n"
+        "## Issue #42\n\nEven more.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("C#", 2), ("F# notes", 2), ("Issue #42", 2)]
+
+
+def test_sectioning_indented_heading_splits_but_code_block_does_not():
+    # CommonMark allows up to three leading spaces before an ATX
+    # heading; four or more is an indented code block, so a "# comment"
+    # there must not split a section.
+    text = (
+        "# Alpha\n\n"
+        "    # not a heading\n\n"
+        "  ## Beta\n\nBody of beta.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Alpha", 1), ("Beta", 2)]
+    assert "# not a heading" in result.sections[0].text
+
+
 def test_sectioning_tables_attached_and_page_span():
     pages = [
         Page(number=1, text="# One\n\nfirst", tables=[[["a"]]]),

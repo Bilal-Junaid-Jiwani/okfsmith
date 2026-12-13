@@ -4,6 +4,23 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.18] — 2026-12-13 {#v0-41-18}
+
+### Fixed {#v0-41-18-fixed}
+
+- **Ingest sectioning mangled headings ending in a glued `#` and
+  missed indented headings.** The heading pattern stripped any
+  trailing `#` run, so `## C#` became a section titled "C" (same for
+  `F#`); CommonMark only treats a closing sequence as such when
+  whitespace precedes it, so `## Title ##` still strips to "Title"
+  while `## C#` keeps its `#`. The pattern also anchored `#` at
+  column 0, so a heading indented by one to three spaces — valid
+  CommonMark, common in nested docs — never split a section and its
+  body merged into the previous one; four or more spaces remains an
+  indented code block and does not split. Pinned by two tests in
+  `tests/test_parsers.py` (glued-hash titles plus real closing
+  sequence, indented heading vs indented code block).
+
 ## [0.41.17] — 2026-12-12 {#v0-41-17}
 
 ### Fixed {#v0-41-17-fixed}
