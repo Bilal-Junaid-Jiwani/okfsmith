@@ -100,6 +100,35 @@ def test_valid_utf8_does_not_warn(tmp_path: Path, caplog):
     assert not [r for r in caplog.records if "windows-1252" in r.getMessage()]
 
 
+def test_utf8_bom_with_cp1252_body_falls_back(tmp_path: Path, caplog):
+    # A BOM does not guarantee a UTF-8 body: some editors prepend one to
+    # a windows-1252 file. Strict utf-8-sig used to raise a raw
+    # UnicodeDecodeError, so the file was warn-skipped wholesale instead
+    # of taking the M10 fallback a BOM-less latin-1 file gets.
+    p = tmp_path / "bom-cp1252.md"
+    p.write_bytes(b"\xef\xbb\xbf" + "# Caf\u00e9 notes\n\nbody\n".encode("cp1252"))
+    with caplog.at_level(logging.WARNING, logger="okfsmith.parsers.text"):
+        doc = parse_file(p)
+    assert not doc.meta.get("error"), doc.meta
+    assert doc.pages[0].text.startswith("# Caf\u00e9 notes")
+    assert "\ufeff" not in doc.pages[0].text
+    assert "\ufffd" not in doc.pages[0].text
+    assert any("windows-1252" in r.getMessage() for r in caplog.records)
+
+
+def test_undefined_cp1252_bytes_raise_binary_error(tmp_path: Path):
+    # 0x81 & friends are undefined in windows-1252, so the M10 fallback
+    # decode itself fails. That must surface as the clean, catchable
+    # BinaryContentError, not a raw UnicodeDecodeError.
+    p = tmp_path / "undef.txt"
+    p.write_bytes(b"hello \x81 world\n" * 10)
+    with pytest.raises(BinaryContentError):
+        parse_text_file(p)
+    doc = parse_file(p)  # warn-and-skip, never crash
+    assert doc.pages == []
+    assert "BinaryContentError" in doc.meta["error"]
+
+
 # ----------------------------------------------------------------- M11 ---
 
 

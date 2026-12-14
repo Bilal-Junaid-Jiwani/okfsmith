@@ -104,6 +104,24 @@ def _looks_binary(text: str) -> bool:
     return n_control / len(sample) > _CONTROL_CHAR_FRACTION
 
 
+def _decode_cp1252(raw: bytes, path: Path) -> str:
+    """windows-1252 fallback (M10): warn, never emit U+FFFD.
+
+    Five byte values (0x81, 0x8D, 0x8F, 0x90, 0x9D) are undefined in
+    windows-1252, so the decode itself can fail; that input is not
+    latin-1-ish prose and is rejected as binary instead of leaking a
+    raw UnicodeDecodeError out of parse_text_file.
+    """
+    log.warning("%s: not valid UTF-8; decoding as windows-1252", path.name)
+    try:
+        return raw.decode("windows-1252")
+    except UnicodeDecodeError as exc:
+        raise BinaryContentError(
+            f"{path.name}: undecodable as UTF-8 or windows-1252 ({exc}); "
+            "not ingested"
+        ) from exc
+
+
 def _decode(raw: bytes, path: Path) -> str:
     """Binary check + encoding detection -> str (C5, M9, M10, M11).
 
@@ -112,7 +130,14 @@ def _decode(raw: bytes, path: Path) -> str:
     # BOMs are checked before the NUL-byte binary check: a BOM'd UTF-16
     # file of non-Latin text may contain no NUL bytes at all.
     if raw.startswith(_UTF8_BOM):
-        text = raw.decode("utf-8-sig")  # M9: the BOM is stripped
+        try:
+            text = raw.decode("utf-8-sig")  # M9: the BOM is stripped
+        except UnicodeDecodeError:
+            # A BOM does not guarantee a UTF-8 body: editors that prepend
+            # one to a windows-1252 file exist, and strict utf-8-sig used
+            # to crash on them. Strip the BOM and take the same M10
+            # fallback a BOM-less latin-1 file gets.
+            text = _decode_cp1252(raw[len(_UTF8_BOM) :], path)
     elif raw.startswith((_UTF16_LE_BOM, _UTF16_BE_BOM)):
         try:
             text = raw.decode("utf-16")  # C5: BOM consumed by the codec
@@ -137,11 +162,8 @@ def _decode(raw: bytes, path: Path) -> str:
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
-            # M10: latin-1-ish input decodes losslessly under windows-1252;
-            # warn via logging so the fallback is never silent, and never
-            # emit U+FFFD replacement characters.
-            log.warning("%s: not valid UTF-8; decoding as windows-1252", path.name)
-            text = raw.decode("windows-1252")
+            # M10: latin-1-ish input decodes losslessly under windows-1252.
+            text = _decode_cp1252(raw, path)
 
     if _looks_binary(text):
         raise BinaryContentError(

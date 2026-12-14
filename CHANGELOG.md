@@ -5,6 +5,27 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.41.19] - 2026-12-14
+
+### Fixed
+
+- **A UTF-8 BOM in front of a windows-1252 body crashed text ingest,
+  and bytes undefined in windows-1252 leaked a raw decode error.**
+  The BOM branch decoded strictly as utf-8-sig with no fallback, so
+  a markdown/text file an editor had saved as windows-1252 with a BOM
+  prepended (a real combination) raised `UnicodeDecodeError` and was
+  warn-skipped wholesale, instead of taking the same windows-1252
+  fallback a BOM-less latin-1 file gets. Separately, the five byte
+  values undefined in windows-1252 (`0x81`, `0x8D`, `0x8F`, `0x90`,
+  `0x9D`) made the fallback decode itself raise, leaking a raw
+  `UnicodeDecodeError` out of `parse_text_file` instead of the clean,
+  catchable `BinaryContentError` every other undecodable input gets.
+  The BOM is now stripped before the fallback, and an undecodable
+  fallback is rejected as binary. Pinned by two tests in
+  `tests/test_parsers_text_fixes.py` (BOM + cp1252 body decodes with
+  the logged warning, undefined cp1252 bytes raise
+  `BinaryContentError` and warn-skip via `parse_file`).
+
 ## [0.41.18] - 2026-12-13
 
 ### Fixed

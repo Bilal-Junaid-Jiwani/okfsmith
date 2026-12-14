@@ -97,6 +97,11 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-41-19">[0.41.19] — 2026-12-14</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-19-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-41-18">[0.41.18] — 2026-12-13</a>
 <ul class="toc-sub">
 <li><a href="#v0-41-18-fixed">Fixed</a></li>
@@ -601,7 +606,13 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-41-18">[0.41.18] — 2026-12-13</h2>
+        <h2 id="v0-41-19">[0.41.19] — 2026-12-14</h2>
+<h3 id="v0-41-19-fixed">Fixed</h3>
+<ul>
+<li><strong>A UTF-8 BOM in front of a windows-1252 body crashed text ingest, and bytes undefined in windows-1252 leaked a raw decode error.</strong> The BOM branch decoded strictly as utf-8-sig with no fallback, so a markdown/text file an editor had saved as windows-1252 with a BOM prepended (a real combination) raised <code>UnicodeDecodeError</code> and was warn-skipped wholesale, instead of taking the same windows-1252 fallback a BOM-less latin-1 file gets. Separately, the five byte values undefined in windows-1252 (<code>0x81</code>, <code>0x8D</code>, <code>0x8F</code>, <code>0x90</code>, <code>0x9D</code>) made the fallback decode itself raise, leaking a raw <code>UnicodeDecodeError</code> out of <code>parse_text_file</code> instead of the clean, catchable <code>BinaryContentError</code> every other undecodable input gets. The BOM is now stripped before the fallback, and an undecodable fallback is rejected as binary. Pinned by two tests in <code>tests/test_parsers_text_fixes.py</code> (BOM + cp1252 body decodes with the logged warning, undefined cp1252 bytes raise <code>BinaryContentError</code> and warn-skip via <code>parse_file</code>).
+</li>
+</ul>
+<h2 id="v0-41-18">[0.41.18] — 2026-12-13</h2>
 <h3 id="v0-41-18-fixed">Fixed</h3>
 <ul>
 <li><strong>Ingest sectioning mangled headings ending in a glued <code>#</code> and missed indented headings.</strong> The heading pattern stripped any trailing <code>#</code> run, so <code>## C#</code> became a section titled "C" (same for <code>F#</code>); CommonMark only treats a closing sequence as such when whitespace precedes it, so <code>## Title ##</code> still strips to "Title" while <code>## C#</code> keeps its <code>#</code>. The pattern also anchored <code>#</code> at column 0, so a heading indented by one to three spaces — valid CommonMark, common in nested docs — never split a section and its body merged into the previous one; four or more spaces remains an indented code block and does not split. Pinned by two tests in <code>tests/test_parsers.py</code> (glued-hash titles plus real closing sequence, indented heading vs indented code block).
@@ -1438,6 +1449,11 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-41-19">[0.41.19] — 2026-12-14</a>
+<ul class="toc-sub">
+<li><a href="#v0-41-19-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-41-18">[0.41.18] — 2026-12-13</a>
 <ul class="toc-sub">
 <li><a href="#v0-41-18-fixed">Fixed</a></li>
