@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 import csv
 import io
 import logging
+import re
 import tempfile
 import zipfile
 from html.parser import HTMLParser
@@ -71,14 +72,82 @@ def _markitdown():
     return MarkItDown()
 
 
+# A GFM delimiter cell: optional alignment colons around one or more
+# hyphens (``---``, ``:---``, ``---:``, ``:-:``). The old check accepted
+# any run of ``-: `` characters, so a colon-only row counted as a
+# separator and was silently dropped from the table.
+_DELIMITER_CELL_RE = re.compile(r"^:?-+:?$")
+# Fence tracking mirrors parsers.sectioning: a block only closes on a run
+# of the same character at least as long as the opening run, with nothing
+# after it but whitespace.
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+
+
+def _split_table_row(line: str) -> list[str] | None:
+    """Split one markdown table row into cells, or None if it has no pipe.
+
+    The outer pipes are optional in GFM (``Name | Age`` is a two-cell
+    row), and ``\\|`` is an escaped literal pipe inside a cell, not a
+    separator — the old ``line.strip("|").split("|")`` missed every
+    table written without outer pipes and split escaped pipes into
+    phantom cells.
+    """
+    text = line.strip()
+    cells: list[str] = []
+    current: list[str] = []
+    saw_pipe = False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text) and text[i + 1] in "\\|":
+            current.append(text[i + 1])
+            i += 2
+            continue
+        if ch == "|":
+            saw_pipe = True
+            cells.append("".join(current))
+            current = []
+            i += 1
+            continue
+        current.append(ch)
+        i += 1
+    if not saw_pipe:
+        return None
+    cells.append("".join(current))
+    if text.startswith("|"):
+        cells = cells[1:]
+    # A trailing pipe is an outer pipe unless escaped (odd run of
+    # backslashes before it); ``\\|`` is an escaped backslash plus an
+    # outer pipe.
+    trailing_backslashes = len(text) - len(text[:-1].rstrip("\\")) - 1
+    if text.endswith("|") and trailing_backslashes % 2 == 0:
+        cells = cells[:-1]
+    return [c.strip() for c in cells] or None
+
+
+def _is_delimiter_row(cells: list[str] | None, width: int) -> bool:
+    """True for a GFM delimiter row matching the header's cell count."""
+    return (
+        cells is not None
+        and len(cells) == width
+        and all(_DELIMITER_CELL_RE.match(c) for c in cells)
+    )
+
+
 def markdown_tables(md_text: str) -> list[list[list[str]]]:
     """Extract GitHub-style pipe tables from markdown text.
 
     Returns a list of tables; each table is a list of rows; each row a list
-    of cell strings. The ``|---|---|`` separator row is dropped.
+    of cell strings. A table is a header row followed by a delimiter row
+    (``|---|---|``) with the same cell count, then body rows; the
+    delimiter row is dropped and ragged body rows are padded/truncated
+    to the header width, per GFM. Pipe lines inside fenced code blocks
+    are examples, not tables, and a lone pipe line is not a table.
     """
     tables: list[list[list[str]]] = []
     current: list[list[str]] = []
+    # Open fence as (character, run length); None when not in a fence.
+    fence: tuple[str, int] | None = None
 
     def flush() -> None:
         nonlocal current
@@ -86,15 +155,44 @@ def markdown_tables(md_text: str) -> list[list[list[str]]]:
             tables.append(current)
             current = []
 
-    for raw_line in md_text.splitlines():
-        line = raw_line.strip()
-        if line.startswith("|") and line.endswith("|"):
-            cells = [c.strip() for c in line.strip("|").split("|")]
-            if cells and all(set(c) <= set("-: ") and c for c in cells):
-                continue  # separator row like |---|---|
-            current.append(cells)
+    lines = md_text.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        fence_match = _FENCE_RE.match(line)
+        if fence is None:
+            if fence_match and not (
+                fence_match.group(1).startswith("`") and "`" in fence_match.group(2)
+            ):
+                flush()
+                run = fence_match.group(1)
+                fence = (run[0], len(run))
+                i += 1
+                continue
         else:
+            if fence_match:
+                run, info = fence_match.group(1), fence_match.group(2)
+                if run[0] == fence[0] and len(run) >= fence[1] and not info.strip():
+                    fence = None
+            i += 1
+            continue
+
+        cells = _split_table_row(line)
+        if current:
+            if cells is not None:
+                width = len(current[0])
+                current.append((cells + [""] * width)[:width])
+                i += 1
+                continue
             flush()
+            continue  # re-examine this line as a possible header
+        if cells is not None and i + 1 < len(lines):
+            delimiter = _split_table_row(lines[i + 1])
+            if _is_delimiter_row(delimiter, len(cells)):
+                current = [cells]
+                i += 2
+                continue
+        i += 1
     flush()
     return tables
 

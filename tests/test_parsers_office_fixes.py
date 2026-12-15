@@ -11,6 +11,10 @@ Covers:
   MarkItDown >=0.1.9 pre-processes word/document.xml with BeautifulSoup,
   which strips the ``w:`` prefixes, so every .docx fails with "Could not
   find the body element" even though mammoth reads the same file fine.
+- 0.41.20: ``markdown_tables`` follows GFM — tables without outer pipes
+  are found, escaped pipes stay inside their cell, fenced-code examples
+  are not tables, and a delimiter row must be real hyphens matching the
+  header width (ragged body rows pad/truncate to it).
 """
 
 import importlib.util
@@ -23,7 +27,7 @@ from pathlib import Path
 import pytest
 
 from okfsmith.parsers import parse_file
-from okfsmith.parsers.office import html_tables, parse_office
+from okfsmith.parsers.office import html_tables, markdown_tables, parse_office
 from tests._helpers import write_docx
 
 requires_office = pytest.mark.skipif(
@@ -254,3 +258,40 @@ def test_corrupt_docx_still_skips_gracefully(tmp_path: Path):
     doc = parse_file(bad)
     assert doc.pages == []
     assert "error" in doc.meta
+
+
+def test_markdown_table_without_outer_pipes():
+    """GFM outer pipes are optional; the old extractor missed these."""
+    md = "Name | Age\n---|---\nAda | 36\n"
+    assert markdown_tables(md) == [[["Name", "Age"], ["Ada", "36"]]]
+    # Alignment colons in the delimiter row are still a delimiter.
+    md = "Name | Age\n:---|---:\nAda | 36\n"
+    assert markdown_tables(md) == [[["Name", "Age"], ["Ada", "36"]]]
+
+
+def test_markdown_table_escaped_pipe_stays_in_cell():
+    md = "| Expr | Val |\n|---|---|\n| a \\| b | 1 |\n"
+    assert markdown_tables(md) == [[["Expr", "Val"], ["a | b", "1"]]]
+
+
+def test_markdown_table_in_fenced_code_is_not_a_table():
+    """A table shown as a code example must not become a real table,
+    and the real table after the fence must still be found."""
+    md = (
+        "```md\n| A |\n|---|\n| example |\n```\n\n"
+        "| B |\n|---|\n| real |\n"
+    )
+    assert markdown_tables(md) == [[["B"], ["real"]]]
+
+
+def test_markdown_table_delimiter_must_be_real_and_match_width():
+    # Colon-only "separator" is not a delimiter row.
+    assert markdown_tables("| A |\n| : |\n| 1 |\n") == []
+    # Delimiter narrower than the header is not a table (GFM).
+    assert markdown_tables("A | B\n---\n1 | 2\n") == []
+    # No delimiter row at all: pipe lines alone are not a table.
+    assert markdown_tables("| A | B |\n| 1 | 2 |\n") == []
+    assert markdown_tables("hello\n|\nworld\n") == []
+    # Ragged body rows pad/truncate to the header width.
+    md = "| A | B |\n|---|---|\n| 1 |\n| 2 | 3 | 4 |\n"
+    assert markdown_tables(md) == [[["A", "B"], ["1", ""], ["2", "3"]]]

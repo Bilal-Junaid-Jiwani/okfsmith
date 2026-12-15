@@ -4,6 +4,29 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.41.20] — 2026-12-15 {#v0-41-20}
+
+### Fixed {#v0-41-20-fixed}
+
+- **Markdown table extraction missed GFM tables without outer pipes,
+  split escaped pipes into phantom cells, and treated fenced-code
+  examples as real tables.** The extractor only recognised rows that
+  both started and ended with `|`, so the common hand-written form
+  (`Name | Age` over `---|---`) produced no table at all; a cell
+  containing an escaped pipe (`a \| b`) was split at the escape,
+  shifting every later cell; and a table shown inside a fenced code
+  block — the standard way to document table syntax — was extracted
+  and attached to the section as if it were data. A colon-only row
+  also counted as a delimiter and was silently dropped. Extraction
+  now follows GFM: outer pipes are optional, `\|` stays inside its
+  cell, fenced blocks are skipped with the same fence tracking as
+  sectioning, the delimiter row must be real hyphens matching the
+  header width, and ragged body rows pad/truncate to that width.
+  Pinned by four tests in `tests/test_parsers_office_fixes.py`
+  (no-outer-pipe and alignment delimiters, escaped pipe, fenced
+  example vs real table, delimiter validation plus ragged rows).
+
+
 ## [0.41.19] — 2026-12-14 {#v0-41-19}
 
 ### Fixed {#v0-41-19-fixed}
