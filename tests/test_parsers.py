@@ -342,6 +342,68 @@ def test_sectioning_indented_heading_splits_but_code_block_does_not():
     assert "# not a heading" in result.sections[0].text
 
 
+def test_sectioning_setext_headings_split():
+    # Setext is the other standard Markdown heading form (``===`` is H1,
+    # ``---`` is H2). The sectioner knew ATX only, so a setext document
+    # never split: the whole file became one unheaded preamble section
+    # with the titles and underlines left in the body text.
+    text = (
+        "My Title\n========\n\nIntro text.\n\n"
+        "Sub Head\n--------\n\nBody of sub.\n\n"
+        "## Atx Head\n\nMore.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("My Title", 1), ("Sub Head", 2), ("Atx Head", 2)]
+    assert result.sections[0].text == "Intro text."
+    assert result.sections[1].text == "Body of sub."
+    assert "====" not in result.sections[0].text
+    assert "----" not in result.sections[1].text
+
+
+def test_sectioning_setext_multiline_title_and_preamble_kept():
+    # A setext title is the whole paragraph above the underline, joined
+    # with spaces; real preamble text before it stays its own section.
+    text = (
+        "Intro para.\n\n"
+        "A Long\nWrapped Title\n===\n\nBody.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Intro para.", 0), ("A Long Wrapped Title", 1)]
+    assert result.sections[0].text == "Intro para."
+
+
+def test_sectioning_underline_without_paragraph_is_not_a_heading():
+    # An underline only makes a setext heading directly below a
+    # paragraph. After a blank line ``---`` is a thematic break and
+    # ``===`` is paragraph text; below a list, blockquote, table, or
+    # indented code it is not a heading either; inside a fence it is
+    # code. None of these may split a section.
+    text = (
+        "# Alpha\n\npara\n\n---\n\nmore\n\n===\n\n"
+        "- one\n- two\n---\n\n"
+        "> quoted\n---\n\n"
+        "| a | b |\n|---|---|\n| 1 | 2 |\n---\n\n"
+        "    code line\n---\n\n"
+        "```\nTitle\n===\n```\n\n"
+        "# Beta\n\nBody of beta.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Alpha", 1), ("Beta", 1)]
+    assert "Title\n===" in result.sections[0].text  # fence kept, not split
+
+
+def test_sectioning_blank_lines_before_first_heading_no_phantom_preamble():
+    # A document starting with blank lines used to emit a phantom empty
+    # preamble section titled after the raw heading line ("# Title").
+    for text in ("\n\n# Title\n\nBody.\n", "\n\nTitle\n===\n\nBody.\n"):
+        result = sectioning.section(_doc(text + LONG_TEXT))
+        titles = [(s.title, s.level) for s in result.sections]
+        assert titles == [("Title", 1)]
+
+
 def test_sectioning_tables_attached_and_page_span():
     pages = [
         Page(number=1, text="# One\n\nfirst", tables=[[["a"]]]),

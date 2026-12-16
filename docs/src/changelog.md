@@ -4,6 +4,28 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.42.0] — 2026-12-16 {#v0-42-0}
+
+### Added {#v0-42-0-added}
+
+- **Ingest sectioning now splits on setext headings, not just ATX.**
+  Setext is the other standard Markdown heading form — a title underlined
+  with `===` (H1) or `---` (H2), common in older docs and README files —
+  but the sectioner only recognised `#`-style headings, so a setext
+  document never split at all: the whole file became one unheaded
+  preamble section with the titles and underlines left in the body text,
+  and `--no-llm` ingest produced a single draft concept for it.
+  Sectioning now follows CommonMark: the paragraph directly above an
+  underline becomes the title (multi-line titles join with spaces),
+  while a `---` after a blank line stays a thematic break, an underline
+  below a list, blockquote, table, or indented code is not a heading,
+  and setext-looking lines inside fenced code blocks never split.
+  A document that starts with blank lines also no longer emits a
+  phantom empty preamble section titled after the raw heading line.
+  Pinned by four tests in `tests/test_parsers.py` (setext H1/H2 split
+  alongside ATX, multi-line title with real preamble kept, underline
+  without a paragraph never splits, blank-lines-first preamble).
+
 ## [0.41.20] — 2026-12-15 {#v0-41-20}
 
 ### Fixed {#v0-41-20-fixed}

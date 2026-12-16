@@ -1,9 +1,9 @@
 """Deterministic, no-LLM sectioning.
 
-Splits parsed pages into a heading hierarchy (ATX ``#``-style headings;
-``#`` inside fenced code blocks never splits), keeping fenced code blocks
-and tables attached to their section. Each section records the 1-based page
-span it came from.
+Splits parsed pages into a heading hierarchy (ATX ``#``-style headings and
+setext ``===``/``---`` underlines; headings inside fenced code blocks never
+split), keeping fenced code blocks and tables attached to their section.
+Each section records the 1-based page span it came from.
 
 Sources whose total text is under ``min_chars`` characters (default
 ``TOO_SMALL_CHARS``; overridable via ``okfsmith ingest --min-chars``) are
@@ -45,6 +45,51 @@ def _heading_title(raw: str | None) -> str:
 # re-opened a phantom block that swallowed the next real heading.
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
+# Setext heading underline (CommonMark): up to three leading spaces, then a
+# run of ``=`` (level 1) or ``-`` (level 2) and nothing else. It only makes
+# a heading when the line(s) directly above it form a paragraph — after a
+# blank line ``---`` is a thematic break and ``===`` is plain paragraph
+# text, and after a list, blockquote, table, or fence it is not a heading
+# either. The old sectioner knew ATX only, so a document written with
+# setext headings (the other standard Markdown heading form, common in
+# older docs and README files) never split at all: the whole file became
+# one unheaded preamble section, titles and underlines included in the
+# body text.
+_SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+# Lines that cannot be (part of) a setext title paragraph: list items,
+# blockquotes, table rows, thematic breaks, and indented code. A trailing
+# block containing one of these is not a paragraph, so an underline below
+# it keeps its non-heading meaning.
+_NOT_PARAGRAPH_RE = re.compile(
+    r"^ {0,3}(?:[-*+] |\d{1,9}[.)] |>|\|)"
+    r"|^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$"
+)
+
+
+def _setext_title(lines: list[str]) -> tuple[str, int] | None:
+    """Setext title at the end of *lines*, as ``(title, line_count)``.
+
+    The title is the trailing paragraph block: the run of non-blank lines
+    directly above the underline, joined with spaces (CommonMark renders
+    the line breaks as spaces). Returns None when there is no such block
+    or the block is not a paragraph (list, blockquote, table, thematic
+    break, indented code, or another underline).
+    """
+    start = len(lines)
+    while start > 0 and lines[start - 1].strip():
+        start -= 1
+    block = lines[start:]
+    if not block:
+        return None
+    if block[0].startswith(("    ", "\t")):
+        return None  # indented code block, not a paragraph
+    for line in block:
+        if _NOT_PARAGRAPH_RE.match(line) or _SETEXT_RE.match(line):
+            return None
+        if _FENCE_RE.match(line):
+            return None
+    return " ".join(line.strip() for line in block), len(block)
+
 
 @dataclass
 class Section:
@@ -66,13 +111,26 @@ class _OpenSection:
     title: str
     level: int
     lines: list[str]
-    pages: set[int]
+    # Page each body line came from, parallel to ``lines``, plus the page
+    # the heading itself was on. Tracked per line (not as a set) so a
+    # setext title lifted out of the body takes its pages with it instead
+    # of stretching the previous section's span onto the title's page.
+    line_pages: list[int]
+    heading_page: int
 
 
 def _flush(open_sec: _OpenSection | None, out: list[Section]) -> None:
-    if open_sec is None or (not open_sec.lines and open_sec.level == 0):
+    if open_sec is None:
         return
-    pages = sorted(open_sec.pages)
+    if open_sec.level == 0 and not any(line.strip() for line in open_sec.lines):
+        # A preamble of nothing but blank lines (a document that starts
+        # with empty lines before its first heading) is not a section.
+        # The old check only dropped a preamble with zero lines, so the
+        # blank lines produced a phantom empty section titled after the
+        # first non-blank line of the document — often the raw heading
+        # line itself, ``#`` included.
+        return
+    pages = sorted({open_sec.heading_page, *open_sec.line_pages})
     span = (pages[0], pages[-1]) if pages else (0, 0)
     out.append(
         Section(
@@ -109,7 +167,9 @@ def section(parsed, min_chars: int = TOO_SMALL_CHARS) -> DocumentSections:
     def new_section(title: str, level: int, page: int) -> None:
         nonlocal current
         _flush(current, sections)
-        current = _OpenSection(title=title, level=level, lines=[], pages={page})
+        current = _OpenSection(
+            title=title, level=level, lines=[], line_pages=[], heading_page=page
+        )
 
     for page_no, line in lines:
         fence_match = _FENCE_RE.match(line)
@@ -130,12 +190,24 @@ def section(parsed, min_chars: int = TOO_SMALL_CHARS) -> DocumentSections:
         if heading:
             new_section(_heading_title(heading.group(2)), len(heading.group(1)), page_no)
             continue
+        if fence is None and current is not None:
+            setext = _SETEXT_RE.match(line)
+            if setext:
+                found = _setext_title(current.lines)
+                if found is not None:
+                    title, count = found
+                    title_page = current.line_pages[-count]
+                    del current.lines[-count:]
+                    del current.line_pages[-count:]
+                    level = 1 if setext.group(1).startswith("=") else 2
+                    new_section(title, level, title_page)
+                    continue
         if current is None:
             # Preamble before any heading.
             first = next((ln for _, ln in lines if ln.strip()), "")
             new_section(first.strip()[:80] or "Untitled", 0, page_no)
         current.lines.append(line)
-        current.pages.add(page_no)
+        current.line_pages.append(page_no)
 
     _flush(current, sections)
 
