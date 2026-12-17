@@ -404,6 +404,55 @@ def test_sectioning_blank_lines_before_first_heading_no_phantom_preamble():
         assert titles == [("Title", 1)]
 
 
+def test_sectioning_html_comment_headings_do_not_split():
+    # HTML comments are not content: a commented-out draft section must
+    # not split (it used to emit a phantom section, and a draft concept
+    # downstream), for ATX and setext headings alike. The real heading
+    # after the comment still splits, and the comment lines stay in the
+    # enclosing section's body.
+    text = (
+        "# Real\n\nIntro.\n\n"
+        "<!--\n# Draft Section\n\nDraft Title\n===\n-->\n\n"
+        "## After\n\nBody of after.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Real", 1), ("After", 2)]
+    assert "# Draft Section" in result.sections[0].text
+
+
+def test_sectioning_comment_markers_in_fence_and_code_span_are_inert():
+    # Markers inside a fenced block are code, and an opener inside an
+    # inline code span is literal text: neither may comment out the real
+    # heading that follows. A heading that itself opens a comment does
+    # comment out the lines after it.
+    text = (
+        "# Real\n\nUse `<!--` to comment out a draft.\n\n"
+        "```md\n<!--\n# code heading\n-->\n```\n\n"
+        "## After\n\nBody.\n\n"
+        "## Opens <!--\n# Draft\n-->\n\n"
+        "## Last\n\nBody of last.\n"
+    )
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Real", 1), ("After", 2), ("Opens <!--", 2), ("Last", 2)]
+
+
+def test_sectioning_comment_only_preamble_is_not_a_section():
+    # A license comment before the first heading used to become a preamble
+    # section titled after the comment itself. Comment-only preambles are
+    # dropped like blank ones; real preamble text after a comment keeps
+    # its section and takes the title from the text, not the comment.
+    text = "<!-- license\nMIT -->\n\n# Title\n\nBody.\n"
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    assert [(s.title, s.level) for s in result.sections] == [("Title", 1)]
+
+    text = "<!-- note -->\n\nReal intro.\n\n# Title\n\nBody.\n"
+    result = sectioning.section(_doc(text + LONG_TEXT))
+    titles = [(s.title, s.level) for s in result.sections]
+    assert titles == [("Real intro.", 0), ("Title", 1)]
+
+
 def test_sectioning_tables_attached_and_page_span():
     pages = [
         Page(number=1, text="# One\n\nfirst", tables=[[["a"]]]),

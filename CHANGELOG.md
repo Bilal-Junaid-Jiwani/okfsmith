@@ -5,6 +5,29 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.42.1] - 2026-12-17
+
+### Fixed
+
+- **Commented-out Markdown was ingested as real content.** The sectioner
+  and the table extractor tracked fenced code blocks but had no HTML
+  comment state, so a draft section commented out with `<!--` … `-->`
+  (common in READMEs and docs) still split into its own section — and a
+  draft concept under `--no-llm` ingest — a commented-out pipe table was
+  extracted and attached as data, and a license comment before the first
+  heading became a preamble section titled after the comment itself.
+  Both now track comment state alongside fences: ATX and setext headings
+  inside a comment never split, commented tables are skipped, and a
+  comment-only preamble is dropped like a blank one (real preamble text
+  after a comment takes the title from the text). Markers inside a
+  fenced block stay inert code, an opener inside an inline code span
+  (`` `<!--` ``) is literal text, and a heading that itself opens a
+  comment still comments out the lines that follow. Pinned by three
+  tests in `tests/test_parsers.py` (commented ATX/setext headings,
+  fence/code-span markers inert, comment-only preamble) and one in
+  `tests/test_parsers_office_fixes.py` (commented table skipped, real
+  table after it kept).
+
 ## [0.42.0] - 2026-12-16
 
 ### Added

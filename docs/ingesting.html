@@ -207,7 +207,7 @@ okfsmith ingest ./kb docs/ --recursive --no-llm
 </li>
 <li><strong>Zip archives</strong> (<code>.zip</code>) are unpacked with guards: max 100,000 members, max 512 MiB total uncompressed, and every member path is contained inside the destination (ZipSlip-safe).
 </li>
-<li><strong><code>.md</code> / <code>.txt</code></strong> files are parsed with the stdlib: headings become section boundaries — both ATX (<code># Title</code>) and setext (<code>Title</code> underlined with <code>===</code> or <code>---</code>) forms — and existing YAML frontmatter is preserved and merged (never silently dropped).
+<li><strong><code>.md</code> / <code>.txt</code></strong> files are parsed with the stdlib: headings become section boundaries — both ATX (<code># Title</code>) and setext (<code>Title</code> underlined with <code>===</code> or <code>---</code>) forms — headings and tables inside fenced code blocks or HTML comments (<code>&lt;!--</code> … <code>--&gt;</code>) never become sections or data, and existing YAML frontmatter is preserved and merged (never silently dropped).
 </li>
 <li>A source that cannot be parsed is reported per file in the ingest summary table (<code>failed: &lt;reason&gt;</code>); other sources still ingest.
 </li>

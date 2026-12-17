@@ -15,6 +15,9 @@ Covers:
   are found, escaped pipes stay inside their cell, fenced-code examples
   are not tables, and a delimiter row must be real hyphens matching the
   header width (ragged body rows pad/truncate to it).
+- 0.42.1: a commented-out table is not data — ``markdown_tables`` tracks
+  HTML comments like fences, so ``<!--`` … table … ``-->`` is skipped
+  while the real table after it is still found.
 """
 
 import importlib.util
@@ -295,3 +298,19 @@ def test_markdown_table_delimiter_must_be_real_and_match_width():
     # Ragged body rows pad/truncate to the header width.
     md = "| A | B |\n|---|---|\n| 1 |\n| 2 | 3 | 4 |\n"
     assert markdown_tables(md) == [[["A", "B"], ["1", ""], ["2", "3"]]]
+
+
+def test_markdown_table_in_html_comment_is_not_a_table():
+    """A commented-out table is not data, and the real table after the
+    comment must still be found. A trailing comment on a header row is
+    not part of the last cell, and comment markers inside a fence do not
+    comment out what follows."""
+    md = (
+        "<!--\nName | Age\n--- | ---\nBob | 3\n-->\n\n"
+        "Real | Table\n--- | ---\nAnn | 4\n"
+    )
+    assert markdown_tables(md) == [[["Real", "Table"], ["Ann", "4"]]]
+    md = "Name | Age <!-- people -->\n--- | ---\nAda | 36\n"
+    assert markdown_tables(md) == [[["Name", "Age"], ["Ada", "36"]]]
+    md = "```\n<!--\n```\n\nA | B\n--- | ---\n1 | 2\n"
+    assert markdown_tables(md) == [[["A", "B"], ["1", "2"]]]

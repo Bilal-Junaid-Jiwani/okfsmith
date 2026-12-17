@@ -1,8 +1,9 @@
 """Deterministic, no-LLM sectioning.
 
 Splits parsed pages into a heading hierarchy (ATX ``#``-style headings and
-setext ``===``/``---`` underlines; headings inside fenced code blocks never
-split), keeping fenced code blocks and tables attached to their section.
+setext ``===``/``---`` underlines; headings inside fenced code blocks or
+HTML comments never split), keeping fenced code blocks and tables attached
+to their section.
 Each section records the 1-based page span it came from.
 
 Sources whose total text is under ``min_chars`` characters (default
@@ -56,6 +57,80 @@ _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 # one unheaded preamble section, titles and underlines included in the
 # body text.
 _SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+
+# HTML comments are not content: a commented-out draft section (common in
+# READMEs and docs) must not split, any more than a heading inside a fence
+# does — the old sectioner had no comment state, so ``<!--`` … ``# Draft``
+# … ``-->`` emitted a phantom section (and a draft concept downstream),
+# and a license comment before the first heading became a preamble section
+# titled after the comment itself. An opener inside an inline code span
+# (`` `<!--` ``, documenting the syntax) is literal text, not a comment;
+# markers inside a fenced block are code and never toggle the state.
+_COMMENT_OR_CODE_RE = re.compile(r"(`+)(?:(?!\1).)*?\1|<!--")
+
+
+def _strip_comment_spans(line: str, in_comment: bool) -> tuple[str, bool]:
+    """*line* with HTML-comment spans removed, plus the end-of-line state.
+
+    *in_comment* is the state carried from the previous line. Inline code
+    spans are kept verbatim and an opener inside one does not start a
+    comment. Inside a comment the first ``-->`` closes it (comment content
+    is raw HTML, so code spans do not apply there); text after the close
+    is scanned again, so ``--> <!--`` reopens on the same line.
+    """
+    out: list[str] = []
+    rest = line
+    while rest:
+        if in_comment:
+            end = rest.find("-->")
+            if end == -1:
+                return "".join(out), True
+            rest = rest[end + 3 :]
+            in_comment = False
+            continue
+        match = _COMMENT_OR_CODE_RE.search(rest)
+        if match is None:
+            out.append(rest)
+            break
+        if match.group(1) is not None:
+            # Inline code span: literal text, keep it and scan past it.
+            out.append(rest[: match.end()])
+            rest = rest[match.end() :]
+            continue
+        out.append(rest[: match.start()])
+        rest = rest[match.start() :]
+        in_comment = True
+    return "".join(out), in_comment
+
+
+def _visible_lines(lines: list[str]) -> list[str]:
+    """*lines* with HTML-comment spans removed (fenced code verbatim).
+
+    Line count is preserved — a fully commented line becomes ``""`` — so
+    callers can tell real content from comment-only text.
+    """
+    visible: list[str] = []
+    fence: tuple[str, int] | None = None
+    in_comment = False
+    for line in lines:
+        fence_match = _FENCE_RE.match(line)
+        if fence is None and not in_comment and fence_match and not (
+            fence_match.group(1).startswith("`") and "`" in fence_match.group(2)
+        ):
+            run = fence_match.group(1)
+            fence = (run[0], len(run))
+            visible.append(line)
+            continue
+        if fence is not None:
+            if fence_match:
+                run, info = fence_match.group(1), fence_match.group(2)
+                if run[0] == fence[0] and len(run) >= fence[1] and not info.strip():
+                    fence = None
+            visible.append(line)
+            continue
+        stripped, in_comment = _strip_comment_spans(line, in_comment)
+        visible.append(stripped)
+    return visible
 # Lines that cannot be (part of) a setext title paragraph: list items,
 # blockquotes, table rows, thematic breaks, and indented code. A trailing
 # block containing one of these is not a paragraph, so an underline below
@@ -87,6 +162,13 @@ def _setext_title(lines: list[str]) -> tuple[str, int] | None:
         if _NOT_PARAGRAPH_RE.match(line) or _SETEXT_RE.match(line):
             return None
         if _FENCE_RE.match(line):
+            return None
+        visible, still_open = _strip_comment_spans(line, False)
+        if still_open or visible != line:
+            # A real HTML comment in the block interrupts the paragraph
+            # (CommonMark HTML block), so the underline is not a heading.
+            # An opener inside an inline code span is literal title text:
+            # the strip keeps it verbatim, so it does not fire this check.
             return None
     return " ".join(line.strip() for line in block), len(block)
 
@@ -122,19 +204,29 @@ class _OpenSection:
 def _flush(open_sec: _OpenSection | None, out: list[Section]) -> None:
     if open_sec is None:
         return
-    if open_sec.level == 0 and not any(line.strip() for line in open_sec.lines):
+    title = open_sec.title
+    if open_sec.level == 0:
         # A preamble of nothing but blank lines (a document that starts
         # with empty lines before its first heading) is not a section.
         # The old check only dropped a preamble with zero lines, so the
         # blank lines produced a phantom empty section titled after the
         # first non-blank line of the document — often the raw heading
-        # line itself, ``#`` included.
-        return
+        # line itself, ``#`` included. A comment-only preamble (a license
+        # header before the first heading) is the same phantom, so the
+        # check runs on comment-stripped lines; when real preamble text
+        # follows a comment, the title comes from that text, not from
+        # the comment line the section was opened with.
+        content = [
+            line.strip() for line in _visible_lines(open_sec.lines) if line.strip()
+        ]
+        if not content:
+            return
+        title = content[0][:80]
     pages = sorted({open_sec.heading_page, *open_sec.line_pages})
     span = (pages[0], pages[-1]) if pages else (0, 0)
     out.append(
         Section(
-            title=open_sec.title,
+            title=title,
             level=open_sec.level,
             text="\n".join(open_sec.lines).strip(),
             page_span=span,
@@ -163,6 +255,9 @@ def section(parsed, min_chars: int = TOO_SMALL_CHARS) -> DocumentSections:
     current: _OpenSection | None = None
     # Open fence as (character, run length); None when not in a fence.
     fence: tuple[str, int] | None = None
+    # Inside an HTML comment: lines are kept as body text but can never
+    # split a section or open a fence.
+    in_comment = False
 
     def new_section(title: str, level: int, page: int) -> None:
         nonlocal current
@@ -172,8 +267,9 @@ def section(parsed, min_chars: int = TOO_SMALL_CHARS) -> DocumentSections:
         )
 
     for page_no, line in lines:
+        was_comment = in_comment
         fence_match = _FENCE_RE.match(line)
-        if fence is None:
+        if fence is None and not in_comment:
             if fence_match and not (
                 fence_match.group(1).startswith("`") and "`" in fence_match.group(2)
             ):
@@ -182,15 +278,25 @@ def section(parsed, min_chars: int = TOO_SMALL_CHARS) -> DocumentSections:
                 # is ordinary text, not a fence.
                 run = fence_match.group(1)
                 fence = (run[0], len(run))
-        elif fence_match:
+        elif fence is not None and fence_match:
             run, info = fence_match.group(1), fence_match.group(2)
             if run[0] == fence[0] and len(run) >= fence[1] and not info.strip():
                 fence = None
-        heading = _HEADING_RE.match(line) if fence is None else None
+        if fence is None:
+            # Not in a fence (a just-opened fence keeps ``fence`` set, so
+            # comment markers in its info string stay inert; a just-closed
+            # fence line carries no markers by construction). Update the
+            # comment state from this line before any ``continue`` below,
+            # so a heading that opens a comment (``## Title <!--``) still
+            # comments out the lines that follow.
+            _, in_comment = _strip_comment_spans(line, in_comment)
+        heading = (
+            _HEADING_RE.match(line) if fence is None and not was_comment else None
+        )
         if heading:
             new_section(_heading_title(heading.group(2)), len(heading.group(1)), page_no)
             continue
-        if fence is None and current is not None:
+        if fence is None and not was_comment and current is not None:
             setext = _SETEXT_RE.match(line)
             if setext:
                 found = _setext_title(current.lines)

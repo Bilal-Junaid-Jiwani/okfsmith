@@ -108,7 +108,7 @@ PyMuPDF is deliberately **not** used (AGPL license).
 
 - **Notion exports** — Notion HTML/CSV exports are parsed directly: each page (and each per-database CSV file) becomes one parsed document, and sections within it become draft concepts through the normal pipeline — not one concept per CSV row.
 - **Zip archives** (`.zip`) are unpacked with guards: max 100,000 members, max 512 MiB total uncompressed, and every member path is contained inside the destination (ZipSlip-safe).
-- **`.md` / `.txt`** files are parsed with the stdlib: headings become section boundaries — both ATX (`# Title`) and setext (`Title` underlined with `===` or `---`) forms — and existing YAML frontmatter is preserved and merged (never silently dropped).
+- **`.md` / `.txt`** files are parsed with the stdlib: headings become section boundaries — both ATX (`# Title`) and setext (`Title` underlined with `===` or `---`) forms — headings and tables inside fenced code blocks or HTML comments (`<!--` … `-->`) never become sections or data, and existing YAML frontmatter is preserved and merged (never silently dropped).
 - A source that cannot be parsed is reported per file in the ingest summary table (`failed: <reason>`); other sources still ingest.
 
 ## The 1000-char skip rule (stub prevention)

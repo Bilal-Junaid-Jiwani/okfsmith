@@ -97,6 +97,11 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-42-1">[0.42.1] — 2026-12-17</a>
+<ul class="toc-sub">
+<li><a href="#v0-42-1-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-42-0">[0.42.0] — 2026-12-16</a>
 <ul class="toc-sub">
 <li><a href="#v0-42-0-added">Added</a></li>
@@ -616,7 +621,13 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-42-0">[0.42.0] — 2026-12-16</h2>
+        <h2 id="v0-42-1">[0.42.1] — 2026-12-17</h2>
+<h3 id="v0-42-1-fixed">Fixed</h3>
+<ul>
+<li><strong>Commented-out Markdown was ingested as real content.</strong> The sectioner and the table extractor tracked fenced code blocks but had no HTML comment state, so a draft section commented out with <code>&lt;!--</code> … <code>--&gt;</code> (common in READMEs and docs) still split into its own section — and a draft concept under <code>--no-llm</code> ingest — a commented-out pipe table was extracted and attached as data, and a license comment before the first heading became a preamble section titled after the comment itself. Both now track comment state alongside fences: ATX and setext headings inside a comment never split, commented tables are skipped, and a comment-only preamble is dropped like a blank one (real preamble text after a comment takes the title from the text). Markers inside a fenced block stay inert code, an opener inside an inline code span (`<code> </code>&lt;!--<code> </code><code>) is literal text, and a heading that itself opens a comment still comments out the lines that follow. Pinned by three tests in </code>tests/test_parsers.py<code> (commented ATX/setext headings, fence/code-span markers inert, comment-only preamble) and one in </code>tests/test_parsers_office_fixes.py` (commented table skipped, real table after it kept).
+</li>
+</ul>
+<h2 id="v0-42-0">[0.42.0] — 2026-12-16</h2>
 <h3 id="v0-42-0-added">Added</h3>
 <ul>
 <li><strong>Ingest sectioning now splits on setext headings, not just ATX.</strong> Setext is the other standard Markdown heading form — a title underlined with <code>===</code> (H1) or <code>---</code> (H2), common in older docs and README files — but the sectioner only recognised <code>#</code>-style headings, so a setext document never split at all: the whole file became one unheaded preamble section with the titles and underlines left in the body text, and <code>--no-llm</code> ingest produced a single draft concept for it. Sectioning now follows CommonMark: the paragraph directly above an underline becomes the title (multi-line titles join with spaces), while a <code>---</code> after a blank line stays a thematic break, an underline below a list, blockquote, table, or indented code is not a heading, and setext-looking lines inside fenced code blocks never split. A document that starts with blank lines also no longer emits a phantom empty preamble section titled after the raw heading line. Pinned by four tests in <code>tests/test_parsers.py</code> (setext H1/H2 split alongside ATX, multi-line title with real preamble kept, underline without a paragraph never splits, blank-lines-first preamble).
@@ -1471,6 +1482,11 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-42-1">[0.42.1] — 2026-12-17</a>
+<ul class="toc-sub">
+<li><a href="#v0-42-1-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-42-0">[0.42.0] — 2026-12-16</a>
 <ul class="toc-sub">
 <li><a href="#v0-42-0-added">Added</a></li>

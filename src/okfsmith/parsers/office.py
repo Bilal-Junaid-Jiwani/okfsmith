@@ -81,6 +81,73 @@ _DELIMITER_CELL_RE = re.compile(r"^:?-+:?$")
 # of the same character at least as long as the opening run, with nothing
 # after it but whitespace.
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+# HTML-comment tracking also mirrors parsers.sectioning: a commented-out
+# table is not data, any more than a fenced example is. An opener inside
+# an inline code span is literal text; markers inside a fence are code.
+_COMMENT_OR_CODE_RE = re.compile(r"(`+)(?:(?!\1).)*?\1|<!--")
+
+
+def _strip_comment_spans(line: str, in_comment: bool) -> tuple[str, bool]:
+    """*line* with HTML-comment spans removed, plus the end-of-line state.
+
+    Mirrors ``parsers.sectioning._strip_comment_spans``: inline code spans
+    are kept verbatim and an opener inside one does not start a comment;
+    inside a comment the first ``-->`` closes it and the remainder is
+    scanned again.
+    """
+    out: list[str] = []
+    rest = line
+    while rest:
+        if in_comment:
+            end = rest.find("-->")
+            if end == -1:
+                return "".join(out), True
+            rest = rest[end + 3 :]
+            in_comment = False
+            continue
+        match = _COMMENT_OR_CODE_RE.search(rest)
+        if match is None:
+            out.append(rest)
+            break
+        if match.group(1) is not None:
+            out.append(rest[: match.end()])
+            rest = rest[match.end() :]
+            continue
+        out.append(rest[: match.start()])
+        rest = rest[match.start() :]
+        in_comment = True
+    return "".join(out), in_comment
+
+
+def _visible_markdown_lines(lines: list[str]) -> list[str]:
+    """*lines* with HTML-comment spans removed (fenced code verbatim).
+
+    Line count is preserved — a fully commented line becomes ``""`` — so
+    a comment between a header row and its delimiter row still breaks the
+    table, exactly as the blank line it renders as would.
+    """
+    visible: list[str] = []
+    fence: tuple[str, int] | None = None
+    in_comment = False
+    for line in lines:
+        fence_match = _FENCE_RE.match(line)
+        if fence is None and not in_comment and fence_match and not (
+            fence_match.group(1).startswith("`") and "`" in fence_match.group(2)
+        ):
+            run = fence_match.group(1)
+            fence = (run[0], len(run))
+            visible.append(line)
+            continue
+        if fence is not None:
+            if fence_match:
+                run, info = fence_match.group(1), fence_match.group(2)
+                if run[0] == fence[0] and len(run) >= fence[1] and not info.strip():
+                    fence = None
+            visible.append(line)
+            continue
+        stripped, in_comment = _strip_comment_spans(line, in_comment)
+        visible.append(stripped)
+    return visible
 
 
 def _split_table_row(line: str) -> list[str] | None:
@@ -142,7 +209,8 @@ def markdown_tables(md_text: str) -> list[list[list[str]]]:
     (``|---|---|``) with the same cell count, then body rows; the
     delimiter row is dropped and ragged body rows are padded/truncated
     to the header width, per GFM. Pipe lines inside fenced code blocks
-    are examples, not tables, and a lone pipe line is not a table.
+    are examples, not tables, a commented-out table is not data, and a
+    lone pipe line is not a table.
     """
     tables: list[list[list[str]]] = []
     current: list[list[str]] = []
@@ -155,7 +223,7 @@ def markdown_tables(md_text: str) -> list[list[list[str]]]:
             tables.append(current)
             current = []
 
-    lines = md_text.splitlines()
+    lines = _visible_markdown_lines(md_text.splitlines())
     i = 0
     while i < len(lines):
         line = lines[i]
