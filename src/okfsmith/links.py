@@ -20,6 +20,7 @@ W001 validator agree.
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -58,31 +59,156 @@ _TITLE_SUFFIX_RE = re.compile(r"""\s+("[^"]*"|'[^']*')\s*$""")
 #: extracted.
 _MAX_LINK_SCAN_LEN = 1_000_000
 
+#: A CommonMark link reference definition: ``[label]: target "title"`` at the
+#: start of a line (up to three leading spaces, optionally inside a list
+#: item), the destination bare or ``<angle-wrapped>``, an optional title in
+#: quotes or parentheses on the same or the following line. Reference-style
+#: links (``[text][label]``, ``[label][]``, shortcut ``[label]``) are the
+#: other standard Markdown link form — common in READMEs and docs that keep
+#: URLs in a block at the bottom — but extraction only knew inline
+#: ``[text](target)`` links, so a bundle linked that way had no graph edges,
+#: its dead reference links never raised W001, and an ``index.md`` written
+#: with reference entries left every concept an orphan (W002). Every
+#: "scan to a delimiter" class excludes its delimiter, keeping the same
+#: ReDoS posture as ``_LINK_RE`` (QA H3). Footnote definitions
+#: (``[^1]: ...``) are not link definitions and are skipped by the caller.
+_REF_DEF_RE = re.compile(
+    r"^ {0,3}(?:[-*+] |\d{1,9}[.)] )?"
+    r"\[([^\[\]\n]{1,999})\]:"
+    r"[ \t]*(?:\n[ \t]*)?"
+    r"(<[^<>\n]*>|\S+)"
+    r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
+    r"|[ \t]*\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
+    r"[ \t]*$",
+    re.MULTILINE,
+)
 
-def extract_link_targets(body: str) -> list[str]:
+#: One-pass scanner used when reference definitions exist: image links
+#: (inline or reference) are consumed and skipped, inline links capture
+#: their raw paren content, and full/collapsed/shortcut reference links
+#: capture their label. A shortcut is only a link when a definition for its
+#: label exists (checked by the caller), so ordinary bracketed prose —
+#: ``[TODO]``, ``array[0]`` — stays literal text, as CommonMark renders it.
+_LINK_OR_REF_RE = re.compile(
+    r"!\[[^\[\]]*\](?:\([^()\n]*\)|\[[^\[\]\n]*\])?"  # image: skip
+    r"|(?<!!)\[([^\[\]]*)\]\(([^()\n]*)\)"  # inline: groups 1-2
+    r"|(?<![!\\])\[([^\[\]\n]+)\]\[([^\[\]\n]*)\]"  # full/collapsed: 3-4
+    r"|(?<![!\\])\[([^\[\]\n]+)\](?![\[(])"  # shortcut: group 5
+)
+
+
+def _normalize_label(label: str) -> str:
+    """CommonMark reference-label matching: case-folded, whitespace-folded."""
+    return " ".join((label or "").split()).casefold()
+
+
+def _reference_definitions(
+    text: str,
+) -> tuple[dict[str, str], list[tuple[int, int]]]:
+    """Definitions in *text* plus their spans (so usages never match inside
+    a definition line itself — an unused definition is not a link)."""
+    definitions: dict[str, str] = {}
+    spans: list[tuple[int, int]] = []
+    for match in _REF_DEF_RE.finditer(text):
+        label = _normalize_label(match.group(1))
+        if not label or label.startswith("^"):
+            continue
+        spans.append(match.span())
+        if label in definitions:
+            continue  # first definition wins (CommonMark)
+        target = match.group(2).strip()
+        if target.startswith("<") and target.endswith(">") and len(target) >= 2:
+            target = target[1:-1].strip()
+        if target:
+            definitions[label] = target
+    return definitions, spans
+
+
+def link_reference_definitions(body: str) -> dict[str, str]:
+    """Map normalized reference labels to targets defined in *body*.
+
+    The first definition of a label wins (CommonMark); later duplicates are
+    ignored. Footnote definitions (``[^label]: ...``) never count. Bodies
+    longer than 1 MiB are truncated before scanning (QA H3).
+    """
+    definitions, _ = _reference_definitions((body or "")[:_MAX_LINK_SCAN_LEN])
+    return definitions
+
+
+def _inline_target(content: str) -> str:
+    """Bare target from raw inline-link paren content (title stripped)."""
+    # Strip an optional trailing CommonMark title: `[t](b.md "The B")`.
+    title_match = _TITLE_SUFFIX_RE.search(content)
+    if title_match:
+        content = content[: title_match.start()]
+    # Angle-wrapped targets: `[t](<my doc.md>)` (QA L4).
+    content = content.strip()
+    if content.startswith("<") and content.endswith(">") and len(content) >= 2:
+        content = content[1:-1].strip()
+    return content
+
+
+def extract_link_targets(
+    body: str, definitions: dict[str, str] | None = None
+) -> list[str]:
     """Return raw link targets from markdown *body*, in order, de-duplicated.
 
     This is the single shared link-extraction implementation, also used by the
     validator (which must not define its own link regex). Supports CommonMark
-    inline links: bare targets (spaces allowed, QA L4), ``<angle-wrapped>``
-    targets, and an optional ``"title"``/``'title'`` suffix (stripped).
-    Bodies longer than 1 MiB are truncated before scanning (DoS guard, QA H3).
+    inline links (bare targets, spaces allowed, QA L4; ``<angle-wrapped>``
+    targets; an optional ``"title"``/``'title'`` suffix, stripped) and
+    reference-style links — full ``[text][label]``, collapsed ``[label][]``,
+    and shortcut ``[label]`` — resolved through the body's
+    ``[label]: target`` definitions (label matching is case- and
+    whitespace-insensitive; the first definition wins; an unused definition
+    or an undefined label is literal text, not a link; reference images and
+    footnote definitions never count). *definitions* supplies labels defined
+    outside *body* — the validator passes an ``index.md`` body's definitions
+    when scanning it line by line for list entries — and definitions found
+    in *body* itself fill in any label it does not already carry. Bodies
+    longer than 1 MiB are truncated before scanning (DoS guard, QA H3).
     """
+    text = (body or "")[:_MAX_LINK_SCAN_LEN]
+    own, def_spans = _reference_definitions(text)
+    merged = dict(definitions or {})
+    for label, target in own.items():
+        merged.setdefault(label, target)
+
     seen: list[str] = []
     seen_set: set[str] = set()
-    for match in _LINK_RE.finditer((body or "")[:_MAX_LINK_SCAN_LEN]):
-        content = match.group(2)
-        # Strip an optional trailing CommonMark title: `[t](b.md "The B")`.
-        title_match = _TITLE_SUFFIX_RE.search(content)
-        if title_match:
-            content = content[: title_match.start()]
-        # Angle-wrapped targets: `[t](<my doc.md>)` (QA L4).
-        content = content.strip()
-        if content.startswith("<") and content.endswith(">") and len(content) >= 2:
-            content = content[1:-1].strip()
+
+    def add(content: str) -> None:
         if content and content not in seen_set:
             seen_set.add(content)
             seen.append(content)
+
+    if not merged:
+        # No reference definitions anywhere: the original inline-only scan,
+        # byte-identical behaviour for the common case.
+        for match in _LINK_RE.finditer(text):
+            add(_inline_target(match.group(2)))
+        return seen
+
+    def_starts = [start for start, _ in def_spans]
+    for match in _LINK_OR_REF_RE.finditer(text):
+        # Inside a definition line is not a usage (bisect: spans are sorted
+        # and disjoint, so this stays linear on definition-heavy bodies).
+        idx = bisect.bisect_right(def_starts, match.start()) - 1
+        if idx >= 0 and match.start() < def_spans[idx][1]:
+            continue
+        if match.group(2) is not None:
+            add(_inline_target(match.group(2)))
+        elif match.group(3) is not None:
+            # Full `[text][label]`; collapsed `[label][]` reuses the text.
+            label = _normalize_label(match.group(4) or match.group(3))
+            if label in merged:
+                add(merged[label])
+        elif match.group(5) is not None:
+            label = _normalize_label(match.group(5))
+            if label in merged:
+                add(merged[label])
+        # else: an image link, consumed so its label cannot match as a
+        # shortcut reference on the next scan position.
     return seen
 
 

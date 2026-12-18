@@ -336,4 +336,81 @@ def test_shared_extractor_name_and_signature_stable():
 
     assert links_mod.extract_link_targets.__name__ == "extract_link_targets"
     sig = inspect.signature(links_mod.extract_link_targets)
-    assert list(sig.parameters) == ["body"]
+    # Optional `definitions` added 0.43.0 (reference-style links);
+    # existing one-argument callers are unaffected.
+    assert list(sig.parameters) == ["body", "definitions"]
+
+
+# ---------------------------------------------------------------------------
+# Reference-style links (0.43.0): [text][label], [label][], [label]
+# ---------------------------------------------------------------------------
+
+
+def test_reference_links_full_collapsed_shortcut_and_inline_order():
+    body = (
+        "See [the guide][guide], [other][], [third], [inline](in.md), "
+        "[missing][nope] and [TODO].\n\n"
+        '[guide]: guide.md "Guide"\n'
+        "[other]: other.md\n"
+        "[third]: third.md\n"
+        "[unused]: unused.md\n"
+    )
+    # Usage order preserved; undefined labels and unused definitions are
+    # literal text, not links.
+    assert extract_link_targets(body) == [
+        "guide.md",
+        "other.md",
+        "third.md",
+        "in.md",
+    ]
+
+
+def test_reference_label_matching_case_whitespace_first_definition_wins():
+    body = "[A][  My   Label ]\n\n[my label]: <my doc.md>\n[MY LABEL]: dup.md\n"
+    assert extract_link_targets(body) == ["my doc.md"]
+
+
+def test_reference_images_and_footnotes_never_count():
+    body = "![alt][img] ![x](y.png) [^1] note\n\n[img]: pic.png\n[^1]: foot.md\n"
+    assert extract_link_targets(body) == []
+    # The same definition used as a real link does count.
+    assert extract_link_targets("[a][img]\n\n[img]: pic.png\n") == ["pic.png"]
+
+
+def test_reference_definition_destination_and_title_on_next_lines():
+    body = "[x][a]\n\n[a]:\n  next-line.md\n  'Title'\n"
+    assert extract_link_targets(body) == ["next-line.md"]
+
+
+def test_reference_links_build_graph_edges_and_dead_links(tmp_path: Path):
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            "index.md": "# I\n\n* [A][a]\n\n[a]: a.md\n",
+            "a.md": _FM + "See [b][b] and [gone][gone].\n\n[b]: b.md\n[gone]: gone.md\n",
+            "b.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "gone.md"}]
+    # index.md reference entry reaches a; b is body-linked only, so orphan.
+    assert orphans(bundle) == ["b"]
+
+
+def test_reference_links_validator_w001_and_index_coverage(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            "index.md": "# I\n\n* [A][a]\n\n[a]: a.md\n",
+            "a.md": _FM + "See [gone][gone].\n\n[gone]: gone.md\n",
+        },
+    )
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    # Dead reference link is flagged; the reference index entry covers a,
+    # so no W002 orphan warning for it.
+    assert ("W001", "a.md") in codes
+    assert ("W002", "a.md") not in codes

@@ -32,7 +32,11 @@ from okfsmith.core.frontmatter import _closing_fence as _column0_fence
 from okfsmith.core.frontmatter import _expanded_value_ok as _fm_expanded_ok
 from okfsmith.core.frontmatter import lenient_safe_load as _yaml_load
 from okfsmith.core.temporal import _parse_window_end as _inclusive_window_end
-from okfsmith.links import extract_link_targets, resolve_link  # shared link resolution (W001)
+from okfsmith.links import (  # shared link resolution (W001)
+    extract_link_targets,
+    link_reference_definitions,
+    resolve_link,
+)
 from okfsmith.validate import Finding
 
 # ---------------------------------------------------------------------------
@@ -428,10 +432,15 @@ def _collect_index_coverage(root: Path, index_docs: list[_Doc]) -> tuple[set[str
     prefixes: set[str] = set()
     for doc in index_docs:
         base_rel = posixpath.dirname(doc.rel)
-        for line in _strip_code(doc.body).splitlines():
+        stripped = _strip_code(doc.body)
+        # Reference-style entries (`* [Title][label]`) resolve through the
+        # body's `[label]: target` definitions, which sit outside the list
+        # line being scanned — hand them over explicitly.
+        definitions = link_reference_definitions(stripped)
+        for line in stripped.splitlines():
             if not _LIST_ITEM_RE.match(line):
                 continue
-            for raw_target in extract_link_targets(line):
+            for raw_target in extract_link_targets(line, definitions):
                 target = _clean_target(raw_target)
                 if not target or _is_external(target):
                     continue

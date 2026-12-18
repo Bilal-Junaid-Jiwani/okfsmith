@@ -4,6 +4,31 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.43.0] — 2026-12-18 {#v0-43-0}
+
+### Added {#v0-43-0-added}
+
+- **Reference-style Markdown links are now real links everywhere.**
+  Link extraction only knew inline `[text](target)` links, so the other
+  standard Markdown form — `[text][label]`, `[label][]`, and shortcut
+  `[label]`, resolved through `[label]: target` definitions (common in
+  READMEs and docs that keep URLs in a block at the bottom) — was
+  invisible: a bundle linked that way had no graph edges, its dead
+  reference links never raised W001, and an `index.md` written with
+  reference entries left every concept an orphan (W002). Extraction now
+  follows CommonMark: label matching is case- and whitespace-insensitive,
+  the first definition wins, angle-wrapped destinations and titles
+  (including on the following line) are handled, and an unused
+  definition, an undefined label, bracketed prose like `[TODO]`,
+  reference images, and footnote definitions are not links. The shared
+  extractor gained an optional `definitions` argument so the validator's
+  per-line `index.md` entry scan can resolve labels defined elsewhere in
+  the file; existing one-argument callers are unaffected. Pinned by six
+  tests in `tests/test_links_fixes.py` (full/collapsed/shortcut order
+  alongside inline, label matching and first-definition-wins, images and
+  footnotes excluded, next-line destination/title, graph edges + dead
+  links + orphans, validator W001/W002).
+
 ## [0.42.1] — 2026-12-17 {#v0-42-1}
 
 ### Fixed {#v0-42-1-fixed}

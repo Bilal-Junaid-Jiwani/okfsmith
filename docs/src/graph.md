@@ -41,7 +41,10 @@ naming a whole document (e.g. `other.md`) lands on that document's primary
 section concept — the section whose slug matches the file stem, else the
 earliest-generated section, else the first alphabetically. This is the same
 rule the dashboard's Explore graph uses, and `validate` (W001) agrees with
-it: interlinked documents no longer show up as dead links.
+it: interlinked documents no longer show up as dead links. Both inline
+links (`[text](target)`) and reference-style links (`[text][label]`,
+`[label][]`, `[label]` with a `[label]: target` definition) count — in
+concept bodies and in `index.md` entries alike.
 
 To fix them:
 
