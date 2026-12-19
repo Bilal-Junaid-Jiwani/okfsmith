@@ -5,6 +5,31 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-19
+
+### Fixed
+
+- **Link-shaped text in code and HTML comments is no longer a link.**
+  The shared link extractor scanned the raw body, so a bundle documenting
+  Markdown syntax — an inline `` `[x](missing.md)` `` example, a fenced
+  code block showing link syntax, a commented-out draft entry — gained
+  phantom graph edges and dead links, and a commented-out or fenced
+  `index.md` entry conferred orphan coverage (W002) for a concept no
+  reader can reach. The validator pre-stripped code with crude local
+  regexes that knew neither tilde fences, longer fences, multi-backtick
+  spans, nor comments, so `validate` and `graph` also disagreed. Extraction
+  now masks fenced code (backtick/tilde, same-character closing run,
+  blockquote fences), inline code spans (exact-length closing run in the
+  same paragraph; an unmatched backtick stays literal), and HTML comments
+  before scanning — reference definitions inside code/comments define
+  nothing, and a comment opener inside a code span starts no comment. The
+  validator's code-stripping delegates to the same shared masking, so
+  graph, orphans, W001, and W002 agree. Pinned by six tests in
+  `tests/test_links_fixes.py` (fenced/tilde/longer/blockquote/unclosed
+  fences, inline and multi-backtick spans plus unmatched backtick,
+  comments, definitions in code/comments, graph edges + orphans,
+  validator W001/W002).
+
 ## [0.43.0] - 2026-12-18
 
 ### Added

@@ -414,3 +414,107 @@ def test_reference_links_validator_w001_and_index_coverage(tmp_path: Path):
     # so no W002 orphan warning for it.
     assert ("W001", "a.md") in codes
     assert ("W002", "a.md") not in codes
+
+
+# ---------------------------------------------------------------------------
+# Code/comments are not links (0.43.1)
+# ---------------------------------------------------------------------------
+
+
+def test_links_in_fenced_code_never_count():
+    body = (
+        "Real [a](a.md)\n\n"
+        "```md\n[example](missing.md)\n```\n\n"
+        "~~~\n[tilde](missing.md)\n~~~\n\n"
+        "````md\n```\n[longer](missing.md)\n```\n````\n\n"
+        "> ```md\n> [quoted](missing.md)\n> ```\n"
+    )
+    assert extract_link_targets(body) == ["a.md"]
+    # An unclosed fence makes the rest of the body code (CommonMark).
+    assert extract_link_targets("[a](a.md)\n```\n[x](missing.md)\n") == ["a.md"]
+
+
+def test_links_in_inline_code_spans_never_count():
+    body = (
+        "Use `[x](missing.md)` or `` [y](also.md) ` tick `` syntax; "
+        "real [a](a.md) and [`code label`](b.md).\n"
+    )
+    assert extract_link_targets(body) == ["a.md", "b.md"]
+    # An unmatched backtick is literal text and hides nothing after it,
+    # and a code span cannot cross a blank line into the next paragraph.
+    assert extract_link_targets("a ` stray [a](a.md)\n\n[b](b.md)") == [
+        "a.md",
+        "b.md",
+    ]
+    assert extract_link_targets("`code\n\n[x](missing.md)` [a](a.md)") == [
+        "missing.md",
+        "a.md",
+    ]
+
+
+def test_links_in_html_comments_never_count():
+    body = (
+        "<!-- [old](missing.md) -->\n"
+        "<!--\n- [draft](missing.md)\n-->\n"
+        "Real [a](a.md) <!-- [gone](missing.md) --> [b](b.md)\n"
+    )
+    assert extract_link_targets(body) == ["a.md", "b.md"]
+    # A comment opener inside a code span is literal text, not a comment.
+    assert extract_link_targets("`<!--` [a](a.md)") == ["a.md"]
+
+
+def test_reference_definitions_in_code_or_comments_define_nothing():
+    body = (
+        "[fenced] [commented] [real]\n\n"
+        "```\n[fenced]: missing.md\n```\n"
+        "<!-- [commented]: missing.md -->\n"
+        "[real]: real.md\n"
+    )
+    assert extract_link_targets(body) == ["real.md"]
+
+
+def test_code_and_comment_links_build_no_graph_edges_or_coverage(
+    tmp_path: Path,
+):
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            "index.md": (
+                "# I\n\n* [A](a.md)\n"
+                "<!-- * [B](b.md) -->\n"
+                "```md\n* [C](c.md)\n```\n"
+            ),
+            "a.md": _FM + "Example `[x](missing.md)` and [b](b.md).\n",
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == []
+    # Commented-out / fenced index entries confer no coverage.
+    assert orphans(bundle) == ["b", "c"]
+
+
+def test_code_and_comment_links_validator_w001_and_w002(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            "index.md": "# I\n\n* [A](a.md)\n<!--\n* [B](b.md)\n-->\n",
+            "a.md": _FM + (
+                "Syntax: `[x](missing.md)`\n\n"
+                "~~~md\n[y](missing.md)\n~~~\n\n"
+                "<!-- [z](missing.md) -->\n"
+            ),
+            "b.md": _FM + "body\n",
+        },
+    )
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    # No phantom dead links from code/comments; the commented-out index
+    # entry does not cover b, so b is honestly an orphan.
+    assert ("W001", "a.md") not in codes
+    assert ("W002", "b.md") in codes
+    assert ("W002", "a.md") not in codes

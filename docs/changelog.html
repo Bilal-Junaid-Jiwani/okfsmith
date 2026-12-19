@@ -97,6 +97,11 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-43-1">[0.43.1] — 2026-12-19</a>
+<ul class="toc-sub">
+<li><a href="#v0-43-1-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-43-0">[0.43.0] — 2026-12-18</a>
 <ul class="toc-sub">
 <li><a href="#v0-43-0-added">Added</a></li>
@@ -626,7 +631,13 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-43-0">[0.43.0] — 2026-12-18</h2>
+        <h2 id="v0-43-1">[0.43.1] — 2026-12-19</h2>
+<h3 id="v0-43-1-fixed">Fixed</h3>
+<ul>
+<li><strong>Link-shaped text in code and HTML comments is no longer a link.</strong> The shared link extractor scanned the raw body, so a bundle documenting Markdown syntax — an inline `<code> </code><a href="missing.md">x</a><code> </code><code> example, a fenced code block showing link syntax, a commented-out draft entry — gained phantom graph edges and dead links, and a commented-out or fenced </code>index.md<code> entry conferred orphan coverage (W002) for a concept no reader can reach. The validator pre-stripped code with crude local regexes that knew neither tilde fences, longer fences, multi-backtick spans, nor comments, so </code>validate<code> and </code>graph<code> also disagreed. Extraction now masks fenced code (backtick/tilde, same-character closing run, blockquote fences), inline code spans (exact-length closing run in the same paragraph; an unmatched backtick stays literal), and HTML comments before scanning — reference definitions inside code/comments define nothing, and a comment opener inside a code span starts no comment. The validator's code-stripping delegates to the same shared masking, so graph, orphans, W001, and W002 agree. Pinned by six tests in </code>tests/test_links_fixes.py` (fenced/tilde/longer/blockquote/unclosed fences, inline and multi-backtick spans plus unmatched backtick, comments, definitions in code/comments, graph edges + orphans, validator W001/W002).
+</li>
+</ul>
+<h2 id="v0-43-0">[0.43.0] — 2026-12-18</h2>
 <h3 id="v0-43-0-added">Added</h3>
 <ul>
 <li><strong>Reference-style Markdown links are now real links everywhere.</strong> Link extraction only knew inline <code>[text](target)</code> links, so the other standard Markdown form — <code>[text][label]</code>, <code>[label][]</code>, and shortcut <code>[label]</code>, resolved through <code>[label]: target</code> definitions (common in READMEs and docs that keep URLs in a block at the bottom) — was invisible: a bundle linked that way had no graph edges, its dead reference links never raised W001, and an <code>index.md</code> written with reference entries left every concept an orphan (W002). Extraction now follows CommonMark: label matching is case- and whitespace-insensitive, the first definition wins, angle-wrapped destinations and titles (including on the following line) are handled, and an unused definition, an undefined label, bracketed prose like <code>[TODO]</code>, reference images, and footnote definitions are not links. The shared extractor gained an optional <code>definitions</code> argument so the validator's per-line <code>index.md</code> entry scan can resolve labels defined elsewhere in the file; existing one-argument callers are unaffected. Pinned by six tests in <code>tests/test_links_fixes.py</code> (full/collapsed/shortcut order alongside inline, label matching and first-definition-wins, images and footnotes excluded, next-line destination/title, graph edges + dead links + orphans, validator W001/W002).
@@ -1493,6 +1504,11 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-43-1">[0.43.1] — 2026-12-19</a>
+<ul class="toc-sub">
+<li><a href="#v0-43-1-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-43-0">[0.43.0] — 2026-12-18</a>
 <ul class="toc-sub">
 <li><a href="#v0-43-0-added">Added</a></li>

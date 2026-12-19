@@ -97,6 +97,145 @@ _LINK_OR_REF_RE = re.compile(
 )
 
 
+#: A fenced-code delimiter line: leading whitespace (a fence nested in a
+#: list item is indented past column 3 — the sectioner accepts the same
+#: trade-off), optional blockquote markers, a run of 3+ backticks or
+#: tildes, then the info string. A fence only closes on a run of the same
+#: character at least as long as the opening run with nothing after it but
+#: whitespace (CommonMark) — the same rule the sectioner applies, so a
+#: ```` ``` ```` example inside a ```` ```` ```` fence (or a ``~~~`` line
+#: inside a backtick fence) stays code.
+_FENCE_LINE_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*(`{3,}|~{3,})(.*)$")
+
+#: Tokens that can open a non-content span outside a fence: an HTML comment,
+#: a backtick run (inline code span), or a line break (the next line may
+#: open a fence).
+_NON_CONTENT_TOKEN_RE = re.compile(r"<!--|`+|\n")
+
+#: Paragraph boundaries and fence-looking line starts. An inline code span
+#: cannot cross either (a blank line ends the paragraph; a fence interrupts
+#: it), so a backtick run whose only same-length partner lies past one is
+#: literal text, not a code span.
+_PARAGRAPH_END_RE = re.compile(r"\n[ \t]*\n")
+_FENCE_START_RE = re.compile(r"\n[ \t]*(?:>[ \t]?)*(?:`{3,}|~{3,})")
+
+
+def _is_escaped(text: str, pos: int) -> bool:
+    """True when *pos* is preceded by an odd number of backslashes."""
+    count = 0
+    while pos > 0 and text[pos - 1] == "\\":
+        count += 1
+        pos -= 1
+    return count % 2 == 1
+
+
+def mask_code_and_comments(text: str) -> str:
+    """*text* with fenced code, inline code spans, and HTML comments blanked.
+
+    Masked characters become spaces; newlines and the overall length are
+    preserved, so line-oriented callers (the validator's per-line
+    ``index.md`` entry scan) keep their line structure. Link-shaped text in
+    code or comments is not a link — a bundle documenting Markdown syntax
+    (`` `[x](missing.md)` ``, a fenced example, a commented-out draft entry)
+    must not gain graph edges, dead-link W001 findings, or index coverage
+    from it, and a reference definition inside code/a comment defines
+    nothing. This is the single shared implementation: extraction applies
+    it here, and the validator's code-stripping delegates to it instead of
+    its old crude regexes (which knew neither tilde fences, longer fences,
+    multi-backtick spans, nor comments at all).
+
+    CommonMark details kept: a fence closes only on a same-character run at
+    least as long as the opener with no info string; a backtick fence's
+    info string may not contain backticks; an inline code span closes on a
+    run of exactly the opener's length within the same paragraph (an
+    unmatched backtick is literal text and hides nothing after it); a
+    comment opener inside a code span (`` `<!--` ``) starts no comment,
+    and markers inside a fence or comment are inert. Backtick-run and
+    boundary positions are precomputed once and bisected, so adversarial
+    backtick soup stays linear-ish instead of rescanning per opener
+    (QA H3 posture).
+    """
+    if not text:
+        return text
+    chars = list(text)
+
+    def mask(start: int, end: int) -> None:
+        for i in range(start, end):
+            if chars[i] != "\n":
+                chars[i] = " "
+
+    # Same-length closing-run lookup for code spans, plus span boundaries.
+    runs: dict[int, list[int]] = {}
+    for run in re.finditer(r"`+", text):
+        runs.setdefault(run.end() - run.start(), []).append(run.start())
+    boundaries = sorted(
+        [m.start() for m in _PARAGRAPH_END_RE.finditer(text)]
+        + [m.start() for m in _FENCE_START_RE.finditer(text)]
+    )
+
+    fence: tuple[str, int] | None = None
+    pos = 0
+    length = len(text)
+    while pos < length:
+        if pos == 0 or text[pos - 1] == "\n":
+            line_end = text.find("\n", pos)
+            if line_end == -1:
+                line_end = length
+            fence_match = _FENCE_LINE_RE.match(text[pos:line_end])
+            if fence is not None:
+                mask(pos, line_end)
+                if fence_match:
+                    run, info = fence_match.group(1), fence_match.group(2)
+                    if (
+                        run[0] == fence[0]
+                        and len(run) >= fence[1]
+                        and not info.strip()
+                    ):
+                        fence = None
+                pos = line_end
+                continue
+            if fence_match and not (
+                fence_match.group(1).startswith("`")
+                and "`" in fence_match.group(2)
+            ):
+                run = fence_match.group(1)
+                fence = (run[0], len(run))
+                mask(pos, line_end)
+                pos = line_end
+                continue
+        token = _NON_CONTENT_TOKEN_RE.search(text, pos)
+        if token is None:
+            break
+        if token.group() == "\n":
+            pos = token.end()
+            continue
+        if _is_escaped(text, token.start()):
+            pos = token.end()
+            continue
+        if token.group() == "<!--":
+            end = text.find("-->", token.end())
+            end = length if end == -1 else end + 3
+            mask(token.start(), end)
+            pos = end
+            continue
+        # Backtick run: a code span only if an exact-length partner exists
+        # before the paragraph/fence boundary; otherwise literal text.
+        run_len = token.end() - token.start()
+        partners = runs.get(run_len, [])
+        idx = bisect.bisect_left(partners, token.end())
+        if idx >= len(partners):
+            pos = token.end()
+            continue
+        close = partners[idx]
+        bound_idx = bisect.bisect_left(boundaries, token.end())
+        if bound_idx < len(boundaries) and boundaries[bound_idx] < close:
+            pos = token.end()
+            continue
+        mask(token.start(), close + run_len)
+        pos = close + run_len
+    return "".join(chars)
+
+
 def _normalize_label(label: str) -> str:
     """CommonMark reference-label matching: case-folded, whitespace-folded."""
     return " ".join((label or "").split()).casefold()
@@ -128,10 +267,13 @@ def link_reference_definitions(body: str) -> dict[str, str]:
     """Map normalized reference labels to targets defined in *body*.
 
     The first definition of a label wins (CommonMark); later duplicates are
-    ignored. Footnote definitions (``[^label]: ...``) never count. Bodies
-    longer than 1 MiB are truncated before scanning (QA H3).
+    ignored. Footnote definitions (``[^label]: ...``) never count, and a
+    definition inside fenced/inline code or an HTML comment defines
+    nothing. Bodies longer than 1 MiB are truncated before scanning
+    (QA H3).
     """
-    definitions, _ = _reference_definitions((body or "")[:_MAX_LINK_SCAN_LEN])
+    text = mask_code_and_comments((body or "")[:_MAX_LINK_SCAN_LEN])
+    definitions, _ = _reference_definitions(text)
     return definitions
 
 
@@ -162,13 +304,16 @@ def extract_link_targets(
     ``[label]: target`` definitions (label matching is case- and
     whitespace-insensitive; the first definition wins; an unused definition
     or an undefined label is literal text, not a link; reference images and
-    footnote definitions never count). *definitions* supplies labels defined
-    outside *body* — the validator passes an ``index.md`` body's definitions
-    when scanning it line by line for list entries — and definitions found
-    in *body* itself fill in any label it does not already carry. Bodies
-    longer than 1 MiB are truncated before scanning (DoS guard, QA H3).
+    footnote definitions never count). Link-shaped text inside fenced
+    code, inline code spans, or HTML comments is not a link and is masked
+    before scanning (see :func:`mask_code_and_comments`). *definitions*
+    supplies labels defined outside *body* — the validator passes an
+    ``index.md`` body's definitions when scanning it line by line for list
+    entries — and definitions found in *body* itself fill in any label it
+    does not already carry. Bodies longer than 1 MiB are truncated before
+    scanning (DoS guard, QA H3).
     """
-    text = (body or "")[:_MAX_LINK_SCAN_LEN]
+    text = mask_code_and_comments((body or "")[:_MAX_LINK_SCAN_LEN])
     own, def_spans = _reference_definitions(text)
     merged = dict(definitions or {})
     for label, target in own.items():

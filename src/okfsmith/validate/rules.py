@@ -35,6 +35,7 @@ from okfsmith.core.temporal import _parse_window_end as _inclusive_window_end
 from okfsmith.links import (  # shared link resolution (W001)
     extract_link_targets,
     link_reference_definitions,
+    mask_code_and_comments,
     resolve_link,
 )
 from okfsmith.validate import Finding
@@ -116,13 +117,16 @@ def _safe_yaml(text: str) -> tuple[bool, object]:
     return True, value
 
 
-_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
-_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
-
-
 def _strip_code(text: str) -> str:
-    """Remove fenced code blocks and inline code spans from *text*."""
-    return _INLINE_CODE_RE.sub("", _FENCE_RE.sub("", text))
+    """Blank fenced/inline code and HTML comments in *text* (lines kept).
+
+    Delegates to the shared :func:`okfsmith.links.mask_code_and_comments`
+    so the validator, graph, and orphan scan agree on what is content;
+    the old local regexes knew neither tilde/longer fences, multi-backtick
+    spans, nor comments, so e.g. a commented-out index entry still
+    conferred W002 coverage and a tilde-fenced example still raised W001.
+    """
+    return mask_code_and_comments(text)
 
 
 _FOOTNOTE_REF_RE = re.compile(r"\[\^([^\]\n]+)\](?!:)")

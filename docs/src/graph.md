@@ -44,7 +44,10 @@ rule the dashboard's Explore graph uses, and `validate` (W001) agrees with
 it: interlinked documents no longer show up as dead links. Both inline
 links (`[text](target)`) and reference-style links (`[text][label]`,
 `[label][]`, `[label]` with a `[label]: target` definition) count — in
-concept bodies and in `index.md` entries alike.
+concept bodies and in `index.md` entries alike. Link-shaped text inside
+fenced code, inline code spans, or HTML comments is not a link: syntax
+examples and commented-out draft entries create no edges, dead links, or
+index coverage.
 
 To fix them:
 
