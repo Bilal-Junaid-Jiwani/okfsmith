@@ -5,8 +5,12 @@ Shared ranking core for the ``okfsmith search`` CLI command, the MCP
 
 Design notes:
 
-- :func:`tokenize` is a pure function: lowercase, split on non-alphanumeric
-  runs, drop ~50 English stopwords, apply a small deterministic suffix
+- :func:`tokenize` is a pure function: casefold, fold diacritics and
+  compatibility characters (``café``/``cafe``/decomposed ``cafe`` + combining
+  acute all tokenize alike, as do ``ﬁle``/``file`` and fullwidth text; scripts
+  without Latin-style accents keep their letters), split on
+  non-alphanumeric runs, drop ~50 English stopwords, apply a small
+  deterministic suffix
   stemmer (``sses`` → ``ss``, ``ies`` → ``i``, ``ing``/``ed``/``s`` stripping
   with length guards). The stemmer is intentionally tiny and deterministic —
   it is *not* Porter; e.g. ``news`` stems to ``new``. ``stem`` is memoized
@@ -46,6 +50,7 @@ from __future__ import annotations
 import functools
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -69,8 +74,28 @@ __all__ = [
 ]
 
 #: Split text on runs of non-alphanumeric characters. ``[^\\W_]`` is unicode
-#: aware, so ``café`` stays one token.
+#: aware, so non-Latin scripts (``北京``, ``москва``) stay whole tokens.
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+
+#: Letters with no Unicode decomposition, folded by hand so a query typed
+#: without them still matches (``Æsop``/``aesop``, ``smørgås``/``smorgas``,
+#: ``Łódź``/``lodz``). Keys are post-casefold forms; ``ß`` needs no entry
+#: because ``casefold`` already maps it to ``ss``.
+_FOLD_TRANSLATE = str.maketrans(
+    {
+        "æ": "ae",
+        "œ": "oe",
+        "ø": "o",
+        "ł": "l",
+        "đ": "d",
+        "ð": "d",
+        "þ": "th",
+        "ħ": "h",
+        "ŋ": "n",
+        "ı": "i",
+        "ſ": "s",
+    }
+)
 
 #: ~50 common English stopwords dropped before stemming.
 STOPWORDS = frozenset(
@@ -135,12 +160,38 @@ def stem(word: str) -> str:
     return w
 
 
+def _fold(text: str) -> str:
+    """Casefold *text* and fold accents/compatibility forms for matching.
+
+    Search must not care how a word was typed or encoded: ``café`` (NFC),
+    ``cafe`` + combining acute (NFD — previously tokenized to a different
+    token than its NFC twin, so the same visible word missed itself),
+    and plain ``cafe`` are one token, as are ``Zürich``/``zurich``,
+    ``straße``/``strasse`` (via ``casefold``), ``ﬁle``/``file`` and
+    fullwidth ``ＡＢＣ``/``abc`` (via NFKD). Combining marks are dropped
+    after decomposition, then NFC recomposes what remains so scripts
+    whose characters decompose structurally (Hangul syllables) come back
+    whole instead of as jamo sequences. Non-Latin letters themselves are
+    kept — ``北京`` and ``москва`` tokenize as before. ASCII text (the
+    common case) skips the Unicode machinery entirely.
+    """
+    folded = (text or "").casefold()
+    if folded.isascii():
+        return folded
+    decomposed = unicodedata.normalize("NFKD", folded.translate(_FOLD_TRANSLATE))
+    stripped = "".join(
+        ch for ch in decomposed if unicodedata.category(ch) != "Mn"
+    )
+    return unicodedata.normalize("NFC", stripped)
+
+
 def tokenize(text: str) -> list[str]:
-    """Lowercase *text*, split on non-alphanumeric runs, drop stopwords,
-    and stem each remaining token. Pure function; ``""`` → ``[]``."""
+    """Fold *text* (case/accents, see :func:`_fold`), split on
+    non-alphanumeric runs, drop stopwords, and stem each remaining token.
+    Pure function; ``""`` → ``[]``."""
     return [
         stem(tok)
-        for tok in _TOKEN_RE.findall((text or "").lower())
+        for tok in _TOKEN_RE.findall(_fold(text))
         if tok not in STOPWORDS
     ]
 

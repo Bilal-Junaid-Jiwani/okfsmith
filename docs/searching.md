@@ -82,8 +82,9 @@ The query language has three ingredients:
 okfsmith search ./kb "exact phrase" -excluded term
 ```
 
-- **Bare terms** (`billing`, `oauth`) match after tokenizing — case is
-  ignored and stemming applies.
+- **Bare terms** (`billing`, `oauth`) match after tokenizing — case and
+  accents are ignored (`cafe` finds `café`, `zurich` finds `Zürich`) and
+  stemming applies.
 - **Phrases** (`"knowledge graph"`) match only when the words appear
   *adjacent*, in order, after tokenizing — inside a single field (title,
   description, tags, or body). A phrase never matches across a field
@@ -106,7 +107,10 @@ so a phrase never silently degrades to bare terms.
 
 Every concept's text — and your query — goes through the same pipeline:
 
-1. **Lowercase.**
+1. **Casefold and fold accents.** `café`, decomposed `cafe` + combining
+   acute, and plain `cafe` are the same token; so are `straße`/`strasse`,
+   `Æsop`/`aesop`, `ﬁle`/`file`, and fullwidth `ＡＢＣ`/`abc`. Non-Latin
+   scripts keep their letters (`北京`, `москва` stay whole tokens).
 2. **Split on non-alphanumeric runs.** Punctuation and whitespace become
    boundaries, so `user-profile` yields `user` and `profile`.
 3. **Drop stopwords.** About 40 common English words (`the`, `and`, `of`,

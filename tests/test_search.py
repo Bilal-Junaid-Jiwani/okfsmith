@@ -81,8 +81,36 @@ class TestTokenize:
     def test_empty_string(self):
         assert tokenize("") == []
 
-    def test_unicode_tokens_preserved(self):
-        assert tokenize("Café naïve") == ["café", "naïve"]
+    def test_unicode_tokens_folded(self):
+        # Accents fold so a query typed without them still matches; the
+        # same folding runs on documents and queries alike.
+        assert tokenize("Café naïve") == ["cafe", "naive"]
+        assert tokenize("cafe naive") == ["cafe", "naive"]
+
+    def test_composed_and_decomposed_forms_agree(self):
+        # NFC "café" and NFD "cafe" + combining acute are the same visible
+        # word; they must not tokenize differently (the NFD form used to
+        # lose its accent to the token split, the NFC form kept it).
+        import unicodedata
+
+        nfc = unicodedata.normalize("NFC", "Café Zürich")
+        nfd = unicodedata.normalize("NFD", "Café Zürich")
+        assert tokenize(nfc) == tokenize(nfd) == ["cafe", "zurich"]
+
+    def test_letters_without_decomposition_fold(self):
+        assert tokenize("Æsop œuvre smørgås Łódź") == [
+            "aesop",
+            "oeuvre",
+            "smorga",  # folded "smorgas", then s-stemmed like any plural
+            "lodz",
+        ]
+        assert tokenize("straße İstanbul") == ["strasse", "istanbul"]
+
+    def test_compatibility_forms_fold(self):
+        assert tokenize("ﬁle ＡＢＣ１２３") == ["file", "abc123"]
+
+    def test_non_latin_scripts_keep_their_letters(self):
+        assert tokenize("北京 Москва 한국어") == ["北京", "москва", "한국어"]
 
     def test_numbers_kept(self):
         assert tokenize("RFC 3986") == ["rfc", "3986"]
@@ -204,6 +232,22 @@ class TestRanking:
     def test_stemming_matches_inflections(self, bundle: Bundle):
         ids = {c.id for _, c in search_bundle(bundle, "running")}
         assert {"gamma", "delta"} <= ids  # "running" matches "run"/"running"
+
+    def test_accentless_query_matches_accented_body(self, tmp_path: Path):
+        bundle = Bundle(tmp_path)
+        bundle.write_concept(
+            "notes",
+            {"title": "Field Notes"},
+            "The café in Zürich reviews naïve résumé drafts.",
+        )
+        bundle.write_concept("plain", {"title": "Plain"}, "nothing relevant")
+        for query in ("cafe", "zurich", "naive", "resume", "café"):
+            ids = [c.id for _, c in search_bundle(bundle, query)]
+            assert ids == ["notes"], query
+        # Phrases and exclusions fold the same way.
+        ids = [c.id for _, c in search_bundle(bundle, '"naive resume"')]
+        assert ids == ["notes"]
+        assert search_bundle(bundle, "cafe -zurich") == []
 
     def test_phrase_requires_adjacency(self, bundle: Bundle):
         ids = [c.id for _, c in search_bundle(bundle, '"knowledge graph"')]

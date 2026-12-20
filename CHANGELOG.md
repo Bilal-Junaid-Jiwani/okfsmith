@@ -5,6 +5,34 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-20
+
+### Added
+
+- **Search is accent-insensitive — `cafe` finds `café`, `zurich` finds
+  `Zürich`.** The tokenizer lowercased and split, but kept accents as
+  distinct letters, so a query typed without them (the common case on a
+  US keyboard) silently missed every accented mention in titles, tags,
+  and bodies — and worse, the same visible word tokenized differently
+  by encoding: composed `café` (NFC) kept its accent while decomposed
+  `cafe` + combining acute (NFD, as macOS filesystems and some editors
+  produce) lost it to the token split, so an NFD document could miss an
+  NFC query for the identical word. Tokenization now folds before
+  splitting, identically for documents and queries across the CLI, MCP,
+  chat, and dashboard search (one shared engine): casefolding (`straße`
+  matches `strasse`, `İstanbul` is one token), diacritic stripping
+  (`résumé`/`resume`, `naïve`/`naive`), hand-folded letters with no
+  Unicode decomposition (`Æsop`/`aesop`, `œuvre`/`oeuvre`,
+  `smørgås`/`smorgas`, `Łódź`/`lodz`), and compatibility forms
+  (`ﬁle`/`file`, fullwidth `ＡＢＣ`/`abc`). Non-Latin scripts keep their
+  letters — `北京`, `москва`, and `한국어` tokenize whole as before —
+  and ASCII text skips the Unicode machinery, so the common case costs
+  nothing. Phrases and exclusions fold the same way (`"naive resume"`,
+  `-zurich`). Pinned by six tests in `tests/test_search.py` (folded
+  tokens, NFC/NFD agreement, no-decomposition letters, compatibility
+  forms, non-Latin scripts, accentless query/phrase/exclusion against
+  an accented body).
+
 ## [0.43.1] - 2026-12-19
 
 ### Fixed
