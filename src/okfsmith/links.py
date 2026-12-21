@@ -24,6 +24,7 @@ import bisect
 import re
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import unquote
 
 from okfsmith.core.bundle import Bundle
 from okfsmith.core.spec import RESERVED_FILES
@@ -361,6 +362,28 @@ def _strip_fragment_query(target: str) -> str:
     return target.split("#", 1)[0].split("?", 1)[0].strip()
 
 
+def decode_link_target(target: str) -> str:
+    """Percent-decode a link target's path part (``my%20doc.md`` → ``my doc.md``).
+
+    A Markdown link destination is a URL, so a file whose name contains a
+    space, a non-ASCII letter, or another reserved character is linked in
+    percent-encoded form — that is the only spelling plain (non-angle)
+    destinations allow, and the one GitHub and every editor generate.
+    Resolution used to look for a file literally named ``my%20doc.md``, so
+    such links were dead in the graph, raised W001, and an ``index.md``
+    entry written that way conferred no orphan coverage (W002) — while the
+    angle-wrapped spelling ``<my doc.md>`` worked. Decoding happens *after*
+    fragment/query stripping, so an encoded ``%23``/``%3F`` stays part of
+    the filename, and it is plain :func:`urllib.parse.unquote`, never
+    ``unquote_plus``: ``+`` in a path is a literal plus, not a space.
+    Invalid escapes (``100%.md``) and invalid UTF-8 sequences pass through
+    without raising — they simply resolve dead, like any other missing
+    file. Callers must still containment-check the decoded path: an encoded
+    ``%2e%2e%2f`` is a real ``../`` once decoded.
+    """
+    return unquote(target)
+
+
 def primary_section_id(
     concept_ids: set[str],
     doc_id: str,
@@ -403,7 +426,7 @@ def _resolve_id_target(concept_id: str, raw: str) -> str | None:
         return None
     if _EXTERNAL_RE.match(raw):
         return None  # external resource — not a concept link
-    target = re.split(r"[#?]", raw, maxsplit=1)[0].strip()
+    target = decode_link_target(re.split(r"[#?]", raw, maxsplit=1)[0].strip())
     if not target:
         return None
     if target.startswith("/"):
@@ -501,6 +524,10 @@ def resolve_link(
     # QA L6: protocol-relative links are external, matching the validator.
     if not clean or clean.startswith("#") or clean.startswith("//") or _EXTERNAL_RE.match(clean):
         return "external", None
+    # Percent-encoded destinations name the decoded file (see
+    # decode_link_target); the containment check below runs on the decoded
+    # path, so an encoded traversal (%2e%2e%2f) is dead, never an escape.
+    clean = decode_link_target(clean)
     base = root / clean.lstrip("/") if clean.startswith("/") else source_path.parent / clean
     # Security (audit-3 finding 1): links may walk up out of the bundle
     # (e.g. ``[x](../../evil.md)``). Resolve and contain: anything outside
@@ -646,7 +673,7 @@ def orphans(bundle: Bundle) -> list[str]:
                 indexed.add(concept_id)
             elif kind == "dir":
                 # A directory entry reaches every concept beneath it.
-                clean = _strip_fragment_query(target).lstrip("/")
+                clean = decode_link_target(_strip_fragment_query(target)).lstrip("/")
                 try:
                     prefix = (index_path.parent / clean).resolve().relative_to(
                         bundle.root

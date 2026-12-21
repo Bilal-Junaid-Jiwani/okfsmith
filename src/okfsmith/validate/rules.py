@@ -33,6 +33,7 @@ from okfsmith.core.frontmatter import _expanded_value_ok as _fm_expanded_ok
 from okfsmith.core.frontmatter import lenient_safe_load as _yaml_load
 from okfsmith.core.temporal import _parse_window_end as _inclusive_window_end
 from okfsmith.links import (  # shared link resolution (W001)
+    decode_link_target,
     extract_link_targets,
     link_reference_definitions,
     mask_code_and_comments,
@@ -162,6 +163,10 @@ def _resolve_target(root: Path, base_rel: str, target: str) -> str | None:
     (bundle-relative) targets start with ``/``; anything else resolves from
     *base_rel* (the linking file's directory, bundle-relative).
     """
+    # Percent-encoded index entries (``my%20doc.md``) name the decoded
+    # file, same as body-link resolution; the escape check below runs on
+    # the decoded path, so an encoded ``%2e%2e%2f`` confers nothing.
+    target = decode_link_target(target)
     if target.startswith("/"):
         rel = posixpath.normpath(target.lstrip("/"))
     else:

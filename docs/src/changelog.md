@@ -4,6 +4,31 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.44.1] — 2026-12-21 {#v0-44-1}
+
+### Fixed {#v0-44-1-fixed}
+
+- **Percent-encoded link targets resolve to the file they name.**
+  A Markdown destination is a URL, so a concept file with a space or a
+  non-ASCII letter in its name is linked percent-encoded —
+  `[doc](my%20doc.md)`, `[café](caf%C3%A9.md)` — the only spelling a
+  plain (non-angle) destination allows, and the one GitHub and editors
+  generate. Resolution looked for a file literally named `my%20doc.md`,
+  so such links were dead in `graph`, raised a false W001, and an
+  `index.md` entry written that way conferred no orphan coverage
+  (W002), while the angle-wrapped spelling `<my doc.md>` worked. The
+  shared resolver now percent-decodes the path after stripping any
+  fragment/query (an encoded `%23` stays part of the filename), in the
+  file-path and concept-id resolution alike, so graph, orphans,
+  validator W001/W002, the viewer, and MCP link normalization agree.
+  `+` stays a literal plus (never a space), invalid escapes like
+  `100%.md` still find the literal-`%` file, and containment runs on the
+  decoded path, so an encoded traversal (`%2e%2e%2f…`) is dead, never
+  an escape. Pinned by five tests in `tests/test_links_fixes.py`
+  (space/UTF-8/`+`/literal-`%` resolution, encoded traversal and
+  garbage stay dead, graph edges + orphan coverage, validator
+  W001/W002, id-space resolution).
+
 ## [0.44.0] — 2026-12-20 {#v0-44-0}
 
 ### Added {#v0-44-0-added}

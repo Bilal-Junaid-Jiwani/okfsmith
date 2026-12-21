@@ -41,6 +41,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from okfsmith.core import frontmatter as _fm
 from okfsmith.core import temporal as _temporal
@@ -624,7 +625,7 @@ def _bundle_links(target: str) -> str | None:
     """
     if not target or target.startswith(("http://", "https://", "mailto:", "#")):
         return None
-    candidate = target.split("#", 1)[0].strip().lstrip("/")
+    candidate = unquote(target.split("#", 1)[0].strip()).lstrip("/")
     return candidate or None
 
 

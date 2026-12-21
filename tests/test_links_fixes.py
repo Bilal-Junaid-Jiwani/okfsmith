@@ -518,3 +518,77 @@ def test_code_and_comment_links_validator_w001_and_w002(tmp_path: Path):
     assert ("W001", "a.md") not in codes
     assert ("W002", "b.md") in codes
     assert ("W002", "a.md") not in codes
+
+
+def test_percent_encoded_targets_resolve_to_decoded_files(tmp_path: Path):
+    root = tmp_path / "kb"
+    root.mkdir()
+    for name in ("a.md", "my doc.md", "café.md", "c++.md", "100%.md"):
+        (root / name).write_text(_FM + "body\n", encoding="utf-8")
+    src = root / "a.md"
+    assert resolve_link(root, src, "my%20doc.md") == ("ok", "my doc")
+    assert resolve_link(root, src, "caf%C3%A9.md") == ("ok", "café")
+    # Fragment stripped before decoding; encoded # stays in the filename.
+    assert resolve_link(root, src, "my%20doc.md#section") == ("ok", "my doc")
+    # `+` in a path is a literal plus, never a space.
+    assert resolve_link(root, src, "c++.md") == ("ok", "c++")
+    # Invalid escape passes through and still finds the literal-% file;
+    # the properly encoded spelling of the same name works too.
+    assert resolve_link(root, src, "100%.md") == ("ok", "100%")
+    assert resolve_link(root, src, "100%25.md") == ("ok", "100%")
+
+
+def test_percent_encoded_traversal_and_garbage_stay_dead(tmp_path: Path):
+    root = tmp_path / "kb"
+    root.mkdir()
+    (root / "a.md").write_text(_FM + "body\n", encoding="utf-8")
+    (tmp_path / "outside.md").write_text(_FM + "secret\n", encoding="utf-8")
+    src = root / "a.md"
+    # Decoded traversal is contained exactly like a literal ../
+    assert resolve_link(root, src, "%2e%2e%2foutside.md") == ("dead", None)
+    assert resolve_link(root, src, "..%2foutside.md") == ("dead", None)
+    # Encoded null byte and invalid UTF-8: dead, never a crash.
+    assert resolve_link(root, src, "a%00b.md") == ("dead", None)
+    assert resolve_link(root, src, "%ff%fe.md") == ("dead", None)
+
+
+def test_percent_encoded_links_build_graph_edges_and_coverage(
+    tmp_path: Path,
+):
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            "index.md": "# I\n\n* [A](a.md)\n* [My Doc](my%20doc.md)\n",
+            "a.md": _FM + "See [the doc](my%20doc.md) and [gone](no%20such.md).\n",
+            "my doc.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "my doc"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "no%20such.md"}]
+    assert orphans(bundle) == []
+
+
+def test_percent_encoded_links_validator_w001_and_w002(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            "index.md": "# I\n\n* [A](a.md)\n* [My Doc](my%20doc.md)\n",
+            "a.md": _FM + "See [the doc](my%20doc.md).\n",
+            "my doc.md": _FM + "body\n",
+        },
+    )
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") not in codes
+    assert ("W002", "my doc.md") not in codes
+
+
+def test_percent_encoded_id_space_resolution():
+    from okfsmith.links import _resolve_id_target
+
+    assert _resolve_id_target("a", "my%20doc.md") == "my doc"
+    assert _resolve_id_target("dir/a", "../caf%C3%A9") == "café"
+    assert _resolve_id_target("a", "c++.md") == "c++"
