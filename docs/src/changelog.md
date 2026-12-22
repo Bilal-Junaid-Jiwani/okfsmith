@@ -4,6 +4,35 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.45.0] — 2026-12-22 {#v0-45-0}
+
+### Added {#v0-45-0-added}
+
+- **Raw-HTML anchors are now real links everywhere.** Markdown bodies
+  routinely carry raw HTML — a centered nav, a badge row, a table cell
+  that needs attributes — and `<a href="other.md">` is exactly as much a
+  link as `[text](other.md)`: every renderer makes it clickable. Link
+  extraction only knew the Markdown forms (inline and reference-style),
+  so a bundle linked with anchors had no graph edges, its dead HTML
+  links never raised W001, and an `index.md` entry written as an anchor
+  conferred no orphan coverage (W002). The shared extractor now parses
+  anchor attributes for real — double-quoted, single-quoted, and
+  unquoted values, attributes in any order, whitespace around `=`,
+  case-insensitive tag/attribute names, the first `href` winning on
+  duplicates (HTML rule), and character references decoded the way a
+  browser resolves them (`href="a&amp;b.md"` names `a&b.md`) — and
+  merges anchors with the Markdown forms in document order. A `>` or
+  `href=` inside another attribute's quoted value neither ends the tag
+  early nor poses as the href, `<a`-shaped text inside a quoted value
+  is not a tag, and an href-less named anchor, an `<img src>` (an image,
+  like `![alt](src)`), and an unterminated tag are not links; anchors
+  inside fenced code, inline code spans, or HTML comments stay masked
+  like every other link form. The scan is a single linear pass, so
+  adversarial tag soup stays fast (QA H3 posture). Pinned by six tests
+  in `tests/test_links_fixes.py` (forms + document order, real attribute
+  parsing, non-links and masking, adversarial-input timing, graph
+  edges + dead links + orphan coverage, validator W001/W002).
+
 ## [0.44.1] — 2026-12-21 {#v0-44-1}
 
 ### Fixed {#v0-44-1-fixed}

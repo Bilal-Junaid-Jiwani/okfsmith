@@ -592,3 +592,98 @@ def test_percent_encoded_id_space_resolution():
     assert _resolve_id_target("a", "my%20doc.md") == "my doc"
     assert _resolve_id_target("dir/a", "../caf%C3%A9") == "café"
     assert _resolve_id_target("a", "c++.md") == "c++"
+
+
+# ---------------------------------------------------------------------------
+# Raw-HTML anchors are links (0.45.0)
+# ---------------------------------------------------------------------------
+
+
+def test_html_anchor_forms_and_document_order():
+    body = (
+        '[md](a.md) <a href="b.md">B</a> '
+        "<A class='nav' HREF = 'c.md'>C</A> "
+        '<a href=d.md>D</a> [ref][r] <a href="a.md">dup</a>\n\n'
+        "[r]: r.md\n"
+    )
+    assert extract_link_targets(body) == ["a.md", "b.md", "c.md", "d.md", "r.md"]
+    # Multiline tags and attributes after the href.
+    assert extract_link_targets('<a\n  href="multi.md"\n  title="t">x</a>') == [
+        "multi.md"
+    ]
+
+
+def test_html_anchor_attribute_parsing_is_real_parsing():
+    # A `>` or `href=` inside another attribute's quoted value neither
+    # ends the tag early nor poses as the href; duplicate href keeps the
+    # first value (HTML rule); character references decode as a browser
+    # resolves them.
+    assert extract_link_targets(
+        '<a title="2 > 1, href=\'fake.md\'" href="real.md">x</a>'
+    ) == ["real.md"]
+    assert extract_link_targets('<a href="first.md" href="second.md">x</a>') == [
+        "first.md"
+    ]
+    assert extract_link_targets('<a href="a&amp;b.md">x</a>') == ["a&b.md"]
+    # `<a`-shaped text inside a quoted attribute value is not a tag.
+    assert extract_link_targets(
+        '<a title="<a href=\'inner.md\'>">x</a> <a href="outer.md">o</a>'
+    ) == ["outer.md"]
+
+
+def test_html_non_links_never_count():
+    body = (
+        '<a name="anchor">x</a> <img src="pic.png"> '
+        '<abbr href="abbr.md">x</abbr> <a href="">empty</a> '
+        '<a href="unterminated.md"'
+    )
+    assert extract_link_targets(body) == []
+    # Anchor-shaped text in code/comments is masked like Markdown links.
+    masked = (
+        "```\n<a href=\"fenced.md\">x</a>\n```\n"
+        '`<a href="span.md">x</a>` <!-- <a href="comment.md">x</a> --> '
+        '<a href="real.md">r</a>'
+    )
+    assert extract_link_targets(masked) == ["real.md"]
+
+
+def test_html_anchor_adversarial_input_stays_fast():
+    for body in ("<a " * 50000, "<a <" * 50000, '<a href="' + "x" * 200000):
+        start = time.perf_counter()
+        assert extract_link_targets(body) == []
+        assert time.perf_counter() - start < 2.0
+
+
+def test_html_links_build_graph_edges_and_coverage(tmp_path: Path):
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            "index.md": '# I\n\n* <a href="a.md">A</a>\n* [B](b.md)\n',
+            "a.md": _FM + 'See <a href="b.md">B</a> and <a href="gone.md">G</a>.\n',
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "gone.md"}]
+    # The anchor index entry reaches a; c is reached by nothing.
+    assert orphans(bundle) == ["c"]
+
+
+def test_html_links_validator_w001_and_w002(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            "index.md": '# I\n\n* <a href="a.md">A</a>\n',
+            "a.md": _FM + 'See <a href="gone.md">G</a>.\n',
+        },
+    )
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    # Dead HTML link is flagged; the anchor index entry covers a,
+    # so no W002 orphan warning for it.
+    assert ("W001", "a.md") in codes
+    assert ("W002", "a.md") not in codes

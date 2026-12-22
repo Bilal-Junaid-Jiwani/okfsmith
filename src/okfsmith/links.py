@@ -23,6 +23,7 @@ from __future__ import annotations
 import bisect
 import re
 from collections.abc import Callable
+from html import unescape as _html_unescape
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -278,6 +279,89 @@ def link_reference_definitions(body: str) -> dict[str, str]:
     return definitions
 
 
+#: Opening of a raw-HTML anchor tag. Markdown bodies routinely carry raw
+#: HTML links — a centered nav, a badge row, a table cell that needs
+#: attributes — and ``<a href="other.md">`` is exactly as much a link as
+#: ``[text](other.md)``: every renderer makes it clickable. Extraction
+#: only knew the Markdown forms, so a bundle linked that way had no graph
+#: edges, its dead HTML links never raised W001, and an ``index.md`` entry
+#: written as an anchor conferred no orphan coverage (W002).
+_A_TAG_RE = re.compile(r"<a(?=[\s/>])", re.IGNORECASE)
+
+
+def _html_link_targets(text: str) -> list[tuple[int, str]]:
+    """``(offset, target)`` for every raw-HTML ``<a href=...>`` in *text*.
+
+    Attributes are parsed, not regex-guessed: double-quoted, single-quoted,
+    and unquoted values, attributes in any order, whitespace around ``=``,
+    and a ``>`` or ``href=`` inside another attribute's quoted value can
+    neither end the tag early nor pose as the href. Tag and attribute
+    names are case-insensitive; a duplicate ``href`` keeps the first
+    value (HTML rule); character references in the value are decoded the
+    way a browser resolves them (``href="a&amp;b.md"`` names ``a&b.md``).
+    An anchor with no ``href`` (a named anchor), an ``<img src>`` (an
+    image, like ``![alt](src)``), and an unterminated tag are not links.
+    The scan is a single pass — each tag region is walked once and
+    ``<a``-shaped text inside a quoted attribute value is never
+    re-scanned — so adversarial tag soup stays linear (QA H3 posture).
+    """
+    found: list[tuple[int, str]] = []
+    cursor = 0
+    length = len(text)
+    for match in _A_TAG_RE.finditer(text):
+        if match.start() < cursor:
+            continue  # inside a tag already walked
+        pos = match.end()
+        href: str | None = None
+        closed = False
+        while pos < length:
+            while pos < length and (text[pos].isspace() or text[pos] == "/"):
+                pos += 1
+            if pos >= length:
+                break
+            if text[pos] == ">":
+                closed = True
+                pos += 1
+                break
+            if text[pos] == "<":
+                break  # malformed: a new tag starts here, this one never did
+            name_start = pos
+            while pos < length and not text[pos].isspace() and text[pos] not in "=/>":
+                pos += 1
+            name = text[name_start:pos].lower()
+            if not name:
+                pos += 1  # stray character (e.g. ``=``): never spin
+                continue
+            while pos < length and text[pos].isspace():
+                pos += 1
+            value: str | None = None
+            if pos < length and text[pos] == "=":
+                pos += 1
+                while pos < length and text[pos].isspace():
+                    pos += 1
+                if pos < length and text[pos] in "\"'":
+                    quote = text[pos]
+                    end = text.find(quote, pos + 1)
+                    if end == -1:
+                        pos = length
+                        break
+                    value = text[pos + 1 : end]
+                    pos = end + 1
+                else:
+                    value_start = pos
+                    while pos < length and not text[pos].isspace() and text[pos] != ">":
+                        pos += 1
+                    value = text[value_start:pos]
+            if name == "href" and href is None and value is not None:
+                href = value
+        cursor = max(cursor, pos)
+        if closed and href is not None:
+            target = _html_unescape(href).strip()
+            if target:
+                found.append((match.start(), target))
+    return found
+
+
 def _inline_target(content: str) -> str:
     """Bare target from raw inline-link paren content (title stripped)."""
     # Strip an optional trailing CommonMark title: `[t](b.md "The B")`.
@@ -305,9 +389,13 @@ def extract_link_targets(
     ``[label]: target`` definitions (label matching is case- and
     whitespace-insensitive; the first definition wins; an unused definition
     or an undefined label is literal text, not a link; reference images and
-    footnote definitions never count). Link-shaped text inside fenced
-    code, inline code spans, or HTML comments is not a link and is masked
-    before scanning (see :func:`mask_code_and_comments`). *definitions*
+    footnote definitions never count), and raw-HTML anchors
+    (``<a href="target">``, any attribute order/quoting, character
+    references decoded; ``<img src>`` and href-less anchors never count)
+    — merged with the Markdown forms in document order. Link-shaped text
+    inside fenced code, inline code spans, or HTML comments is not a link
+    and is masked before scanning (see :func:`mask_code_and_comments`).
+    *definitions*
     supplies labels defined outside *body* — the validator passes an
     ``index.md`` body's definitions when scanning it line by line for list
     entries — and definitions found in *body* itself fill in any label it
@@ -320,41 +408,64 @@ def extract_link_targets(
     for label, target in own.items():
         merged.setdefault(label, target)
 
-    seen: list[str] = []
-    seen_set: set[str] = set()
+    # (offset, target) pairs from every link form, merged in document
+    # order at the end so Markdown and raw-HTML links interleave the way
+    # a reader meets them.
+    found: list[tuple[int, str]] = []
 
-    def add(content: str) -> None:
-        if content and content not in seen_set:
-            seen_set.add(content)
-            seen.append(content)
+    def add(offset: int, content: str) -> None:
+        if content:
+            found.append((offset, content))
 
     if not merged:
-        # No reference definitions anywhere: the original inline-only scan,
-        # byte-identical behaviour for the common case.
+        # No reference definitions anywhere: the original inline-only scan.
         for match in _LINK_RE.finditer(text):
-            add(_inline_target(match.group(2)))
-        return seen
+            add(match.start(), _inline_target(match.group(2)))
+    else:
+        def_starts = [start for start, _ in def_spans]
 
-    def_starts = [start for start, _ in def_spans]
-    for match in _LINK_OR_REF_RE.finditer(text):
-        # Inside a definition line is not a usage (bisect: spans are sorted
-        # and disjoint, so this stays linear on definition-heavy bodies).
-        idx = bisect.bisect_right(def_starts, match.start()) - 1
-        if idx >= 0 and match.start() < def_spans[idx][1]:
-            continue
-        if match.group(2) is not None:
-            add(_inline_target(match.group(2)))
-        elif match.group(3) is not None:
-            # Full `[text][label]`; collapsed `[label][]` reuses the text.
-            label = _normalize_label(match.group(4) or match.group(3))
-            if label in merged:
-                add(merged[label])
-        elif match.group(5) is not None:
-            label = _normalize_label(match.group(5))
-            if label in merged:
-                add(merged[label])
-        # else: an image link, consumed so its label cannot match as a
-        # shortcut reference on the next scan position.
+        def in_definition(offset: int) -> bool:
+            # Inside a definition line is not a usage (bisect: spans are
+            # sorted and disjoint, so this stays linear on
+            # definition-heavy bodies).
+            idx = bisect.bisect_right(def_starts, offset) - 1
+            return idx >= 0 and offset < def_spans[idx][1]
+
+        for match in _LINK_OR_REF_RE.finditer(text):
+            if in_definition(match.start()):
+                continue
+            if match.group(2) is not None:
+                add(match.start(), _inline_target(match.group(2)))
+            elif match.group(3) is not None:
+                # Full `[text][label]`; collapsed `[label][]` reuses text.
+                label = _normalize_label(match.group(4) or match.group(3))
+                if label in merged:
+                    add(match.start(), merged[label])
+            elif match.group(5) is not None:
+                label = _normalize_label(match.group(5))
+                if label in merged:
+                    add(match.start(), merged[label])
+            # else: an image link, consumed so its label cannot match as a
+            # shortcut reference on the next scan position.
+        found.extend(
+            (offset, target)
+            for offset, target in _html_link_targets(text)
+            if not in_definition(offset)
+        )
+        return _ordered_unique(found)
+
+    found.extend(_html_link_targets(text))
+    return _ordered_unique(found)
+
+
+def _ordered_unique(found: list[tuple[int, str]]) -> list[str]:
+    """Targets in document order, de-duplicated by first occurrence."""
+    seen: list[str] = []
+    seen_set: set[str] = set()
+    for _offset, target in sorted(found, key=lambda pair: pair[0]):
+        if target not in seen_set:
+            seen_set.add(target)
+            seen.append(target)
     return seen
 
 
