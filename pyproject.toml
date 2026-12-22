@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "okfsmith"
-version = "0.45.0"
+version = "0.45.1"
 description = "CLI that forges PDFs, markdown, and wikis into Open Knowledge Format (OKF) knowledge bundles"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -86,7 +86,20 @@ test = ["pytest>=8,<10"]
 # arbitrary file read via crafted DOCX) and pdfminer.six<=20250506
 # (CVE-2025-64512, RCE via crafted PDF). >=0.1.5 pins mammoth~=1.11.0
 # (patched) and pdfminer-six>=20251230 (patched).
-office = ["markitdown[docx,pptx,xlsx]>=0.1.5,<0.2"]
+# The pillow floors are SECURITY requirements too: pillow arrives via
+# python-pptx (Pillow>=3.3.2, unbounded), and pillow<13 carries dozens
+# of advisories fixed only in 13.0.0 — a constrained environment must
+# not silently resolve back to them. 13.0.0 needs Python >=3.11, so
+# 3.10 keeps the last 3.10-compatible release, 12.3.0. CVE-2026-137940
+# (ImageMath INT32_MIN / -1 crash) affects 13.0.0 as well with no fix
+# published; it is unreachable here (nothing in okfsmith, markitdown,
+# or python-pptx calls ImageMath) and the CI audit ignores exactly
+# that one advisory until a fixed pillow ships.
+office = [
+    "markitdown[docx,pptx,xlsx]>=0.1.5,<0.2",
+    "pillow>=13.0.0; python_version >= '3.11'",
+    "pillow>=12.3.0; python_version < '3.11'",
+]
 
 [project.urls]
 Homepage = "https://github.com/Bilal-Junaid-Jiwani/okfsmith"

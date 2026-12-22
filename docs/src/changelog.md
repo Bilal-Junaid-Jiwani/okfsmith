@@ -4,6 +4,27 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.45.1] — 2026-12-22 {#v0-45-1}
+
+### Fixed {#v0-45-1-fixed}
+
+- **The `office` extra now floors pillow at the patched release, and
+  CI's dependency audit is green again.** The audit gate went red the
+  day 0.45.0 shipped: CVE-2026-137940 (an ImageMath `INT32_MIN / -1`
+  crash) was published against pillow — every release, including the
+  latest 13.0.0, with no fix available to upgrade to. Pillow reaches
+  the `office` extra transitively via python-pptx (`Pillow>=3.3.2`,
+  unbounded), so a constrained environment could also silently resolve
+  back to pillow<13, which carries dozens of advisories fixed only in
+  13.0.0. The extra now requires `pillow>=13.0.0` on Python ≥3.11 and
+  `pillow>=12.3.0` (the last 3.10-compatible release) on 3.10, following
+  the SECURITY-floor pattern the other extras already use. For the
+  unfixable advisory itself: it is unreachable here — neither okfsmith,
+  markitdown, nor python-pptx calls ImageMath — so the CI audit ignores
+  exactly CVE-2026-137940, with the removal condition written next to
+  it: the ignore comes out and the floor rises the moment a fixed
+  pillow ships. No code changes; the 0.45.0 feature is untouched.
+
 ## [0.45.0] — 2026-12-22 {#v0-45-0}
 
 ### Added {#v0-45-0-added}

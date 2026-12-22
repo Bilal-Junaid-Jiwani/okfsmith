@@ -54,7 +54,15 @@ jobs:
       - name: Dependency audit
         run: |
           pip install --upgrade pip pip-audit
-          pip-audit
+          # CVE-2026-137940 (pillow ImageMath INT32_MIN / -1 crash) affects
+          # every pillow release including the latest, 13.0.0 — no fix
+          # exists to upgrade to, and downgrading reintroduces the dozens
+          # of advisories 13.0.0 fixed. It is unreachable here: pillow is
+          # transitive via python-pptx (office extra), and neither
+          # okfsmith, markitdown, nor python-pptx calls ImageMath.
+          # Remove this ignore the moment a fixed pillow ships; the
+          # office extra's pillow floor (pyproject.toml) then rises to it.
+          pip-audit --ignore-vuln CVE-2026-137940
       - name: Secret scan
         run: |
           git grep -n -i -E "(api[_-]?key|secret|token|password)\s*[:=]\s*['\"][A-Za-z0-9_\-]{8,}['\"]" -- src/ tests/ || true
