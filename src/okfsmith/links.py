@@ -30,20 +30,26 @@ from urllib.parse import unquote
 from okfsmith.core.bundle import Bundle
 from okfsmith.core.spec import RESERVED_FILES
 
-#: Inline markdown links, excluding image links (``![alt](src)``).
+#: Inline markdown links. Image links (``![alt](src)``) and backslash-escaped
+#: openers (``\[text](target)`` is literal text, per CommonMark) also match
+#: here and are filtered by the caller, which knows whether the ``!`` / ``[``
+#: is itself escaped — ``\![alt](target)`` is a link, not an image, because
+#: the image marker is the escaped character.
 #:
 #: ReDoS-hardened (QA H3): every "scan to a delimiter" character class excludes
 #: that delimiter's opener, so a failed match attempt gives up after O(1) extra
 #: characters instead of scanning to end-of-input. The old pattern's
 #: ``[^\\]]*`` label and ``[^)\\s]+`` target groups were quadratic on crafted
 #: input (``[`` x 40000 took ~13 s; ``[a](`` x 20000 took ~130 s). The label
-#: group excludes ``[`` (nested ``[[a](b.md)](c.md)`` still extracts ``b.md``
-#: via the inner match) and the paren-content group excludes ``(``.
-#: Targets may contain spaces (QA L4); an optional CommonMark ``"title"`` (or
-#: ``'title'``) suffix is stripped in :func:`extract_link_targets`.
+#: group excludes unescaped ``[`` (nested ``[[a](b.md)](c.md)`` still extracts
+#: ``b.md`` via the inner match) and the paren-content group excludes ``(``.
+#: A backslash-escaped character inside the label (``[a\\]b](target)`` — the
+#: form index/log generation writes for titles containing ``]``) does not
+#: terminate the label. Targets may contain spaces (QA L4); an optional
+#: CommonMark ``"title"`` (or ``'title'``) suffix is stripped in
+#: :func:`extract_link_targets`.
 _LINK_RE = re.compile(
-    r"(?<!!)"  # not an image link
-    r"\[([^\[\]]*)\]"  # link label: may span lines, no nested brackets
+    r"\[((?:\\[\s\S]|[^\[\]\\])*)\]"  # label: may span lines, no unescaped brackets
     r"\("  # opening paren (must directly follow "]", per CommonMark)
     r"([^()\n]*)"  # raw paren content: target + optional title, no parens
     r"\)"
@@ -76,7 +82,7 @@ _MAX_LINK_SCAN_LEN = 1_000_000
 #: (``[^1]: ...``) are not link definitions and are skipped by the caller.
 _REF_DEF_RE = re.compile(
     r"^ {0,3}(?:[-*+] |\d{1,9}[.)] )?"
-    r"\[([^\[\]\n]{1,999})\]:"
+    r"\[((?:\\[^\n]|[^\[\]\n\\]){1,999})\]:"
     r"[ \t]*(?:\n[ \t]*)?"
     r"(<[^<>\n]*>|\S+)"
     r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
@@ -85,17 +91,25 @@ _REF_DEF_RE = re.compile(
     re.MULTILINE,
 )
 
-#: One-pass scanner used when reference definitions exist: image links
-#: (inline or reference) are consumed and skipped, inline links capture
-#: their raw paren content, and full/collapsed/shortcut reference links
-#: capture their label. A shortcut is only a link when a definition for its
-#: label exists (checked by the caller), so ordinary bracketed prose —
-#: ``[TODO]``, ``array[0]`` — stays literal text, as CommonMark renders it.
+#: One-pass scanner used when reference definitions exist: image forms
+#: (inline or reference) capture their alt text and target/label, inline
+#: links capture their raw paren content, and full/collapsed/shortcut
+#: reference links capture their label. Backslash-escaped punctuation is
+#: placeholder-masked before scanning (see :func:`_mask_escaped_punctuation`),
+#: so an escaped ``\[`` opener presents no bracket to match and an escaped
+#: ``\!`` leaves a plain link bracket. Labels
+#: may contain backslash-escaped brackets (``[a\\]b]``). A shortcut is only a
+#: link when a definition for its label exists (checked by the caller), so
+#: ordinary bracketed prose — ``[TODO]``, ``array[0]`` — stays literal text,
+#: as CommonMark renders it.
 _LINK_OR_REF_RE = re.compile(
-    r"!\[[^\[\]]*\](?:\([^()\n]*\)|\[[^\[\]\n]*\])?"  # image: skip
-    r"|(?<!!)\[([^\[\]]*)\]\(([^()\n]*)\)"  # inline: groups 1-2
-    r"|(?<![!\\])\[([^\[\]\n]+)\]\[([^\[\]\n]*)\]"  # full/collapsed: 3-4
-    r"|(?<![!\\])\[([^\[\]\n]+)\](?![\[(])"  # shortcut: group 5
+    # image form: alt, paren content, ref label — groups 1-3
+    r"!\[((?:\\[\s\S]|[^\[\]\\])*)\]"
+    r"(?:\(([^()\n]*)\)|\[((?:\\[^\n]|[^\[\]\n\\])*)\])?"
+    r"|\[((?:\\[\s\S]|[^\[\]\\])*)\]\(([^()\n]*)\)"  # inline: groups 4-5
+    # full/collapsed: groups 6-7
+    r"|\[((?:\\[^\n]|[^\[\]\n\\])+)\]\[((?:\\[^\n]|[^\[\]\n\\])*)\]"
+    r"|\[((?:\\[^\n]|[^\[\]\n\\])+)\](?![\[(])"  # shortcut: group 8
 )
 
 
@@ -129,6 +143,64 @@ def _is_escaped(text: str, pos: int) -> bool:
         count += 1
         pos -= 1
     return count % 2 == 1
+
+
+#: Punctuation whose backslash escape changes link parsing. An escaped
+#: ``[``/``]``/``!``/``<``/``>``/``(``/``)`` (or an escaped backslash, which
+#: decides whether the next character is escaped) is masked to a
+#: private-use placeholder before scanning, so ``\[text](target)`` presents
+#: no opener to match at all. Masking in one linear pass also keeps
+#: adversarial escape soup (``\[`` x 40000) fast: without it, every escaped
+#: opener's label scan runs to end-of-input looking for a closing ``]``
+#: that is itself escaped, which is quadratic. Placeholders are restored
+#: in extracted targets and labels (see :func:`_unmask_escaped`).
+_ESCAPABLE_PUNCT = "\\[]!<>()"
+_PLACEHOLDER_BASE = 0xE000
+
+
+def _mask_escaped_punctuation(text: str) -> str:
+    """*text* with backslash-escaped link punctuation placeholder-masked.
+
+    Length and offsets are preserved; only the escaped character itself is
+    replaced. ``\\[`` masks the ``[`` (literal text, no link), ``\\![``
+    masks the ``!`` (a link, not an image), ``\\\\[`` masks the second
+    backslash (the ``[`` is live), and ``[a\\]b]`` masks the inner ``]``
+    so it cannot terminate the label.
+    """
+    if "\\" not in text:
+        return text
+    chars = list(text)
+    pos = 0
+    length = len(text)
+    while pos < length - 1:
+        if text[pos] == "\\" and text[pos + 1] in _ESCAPABLE_PUNCT:
+            chars[pos + 1] = chr(_PLACEHOLDER_BASE + ord(text[pos + 1]))
+            pos += 2
+        else:
+            pos += 1
+    return "".join(chars)
+
+
+def _unmask_escaped(text: str) -> str:
+    """Restore placeholder-masked escaped punctuation in *text*."""
+    if not text:
+        return text
+    return "".join(
+        chr(ord(char) - _PLACEHOLDER_BASE)
+        if _PLACEHOLDER_BASE <= ord(char) < _PLACEHOLDER_BASE + 0x80
+        else char
+        for char in text
+    )
+
+
+def _is_image_marker(text: str, pos: int) -> bool:
+    """True when the ``[`` at *pos* is preceded by an unescaped ``!``.
+
+    ``![alt](src)`` is an image; ``\\![alt](target)`` is a link whose text
+    starts with a literal ``!`` (the marker itself is escaped), and
+    ``\\\\![alt](src)`` is an image again (escaped backslash, live marker).
+    """
+    return pos > 0 and text[pos - 1] == "!" and not _is_escaped(text, pos - 1)
 
 
 def mask_code_and_comments(text: str) -> str:
@@ -238,9 +310,18 @@ def mask_code_and_comments(text: str) -> str:
     return "".join(chars)
 
 
+#: Backslash escape of an ASCII punctuation character (CommonMark).
+_ESCAPED_PUNCT_RE = re.compile(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])")
+
+
 def _normalize_label(label: str) -> str:
-    """CommonMark reference-label matching: case-folded, whitespace-folded."""
-    return " ".join((label or "").split()).casefold()
+    """CommonMark reference-label matching: case-folded, whitespace-folded.
+
+    Backslash escapes are resolved first, so a label written ``[a\\]b]``
+    matches the same label however its brackets are spelled.
+    """
+    unescaped = _ESCAPED_PUNCT_RE.sub(r"\1", _unmask_escaped(label or ""))
+    return " ".join(unescaped.split()).casefold()
 
 
 def _reference_definitions(
@@ -261,7 +342,7 @@ def _reference_definitions(
         if target.startswith("<") and target.endswith(">") and len(target) >= 2:
             target = target[1:-1].strip()
         if target:
-            definitions[label] = target
+            definitions[label] = _unmask_escaped(target)
     return definitions, spans
 
 
@@ -274,7 +355,9 @@ def link_reference_definitions(body: str) -> dict[str, str]:
     nothing. Bodies longer than 1 MiB are truncated before scanning
     (QA H3).
     """
-    text = mask_code_and_comments((body or "")[:_MAX_LINK_SCAN_LEN])
+    text = _mask_escaped_punctuation(
+        mask_code_and_comments((body or "")[:_MAX_LINK_SCAN_LEN])
+    )
     definitions, _ = _reference_definitions(text)
     return definitions
 
@@ -311,6 +394,8 @@ def _html_link_targets(text: str) -> list[tuple[int, str]]:
     for match in _A_TAG_RE.finditer(text):
         if match.start() < cursor:
             continue  # inside a tag already walked
+        if _is_escaped(text, match.start()):
+            continue  # ``\<a href=...>`` is literal text, not a tag
         pos = match.end()
         href: str | None = None
         closed = False
@@ -356,7 +441,7 @@ def _html_link_targets(text: str) -> list[tuple[int, str]]:
                 href = value
         cursor = max(cursor, pos)
         if closed and href is not None:
-            target = _html_unescape(href).strip()
+            target = _unmask_escaped(_html_unescape(href).strip())
             if target:
                 found.append((match.start(), target))
     return found
@@ -372,7 +457,7 @@ def _inline_target(content: str) -> str:
     content = content.strip()
     if content.startswith("<") and content.endswith(">") and len(content) >= 2:
         content = content[1:-1].strip()
-    return content
+    return _unmask_escaped(content)
 
 
 def extract_link_targets(
@@ -394,7 +479,11 @@ def extract_link_targets(
     references decoded; ``<img src>`` and href-less anchors never count)
     — merged with the Markdown forms in document order. Link-shaped text
     inside fenced code, inline code spans, or HTML comments is not a link
-    and is masked before scanning (see :func:`mask_code_and_comments`).
+    and is masked before scanning (see :func:`mask_code_and_comments`), and
+    neither is a backslash-escaped opener (``\\[text](target)``,
+    ``\\[text][label]``, ``\\<a href="target">`` render as literal text);
+    an escaped image marker (``\\![alt](target)``) is a link, and an escaped
+    ``\\]`` inside a label does not terminate it.
     *definitions*
     supplies labels defined outside *body* — the validator passes an
     ``index.md`` body's definitions when scanning it line by line for list
@@ -402,7 +491,9 @@ def extract_link_targets(
     does not already carry. Bodies longer than 1 MiB are truncated before
     scanning (DoS guard, QA H3).
     """
-    text = mask_code_and_comments((body or "")[:_MAX_LINK_SCAN_LEN])
+    text = _mask_escaped_punctuation(
+        mask_code_and_comments((body or "")[:_MAX_LINK_SCAN_LEN])
+    )
     own, def_spans = _reference_definitions(text)
     merged = dict(definitions or {})
     for label, target in own.items():
@@ -420,6 +511,10 @@ def extract_link_targets(
     if not merged:
         # No reference definitions anywhere: the original inline-only scan.
         for match in _LINK_RE.finditer(text):
+            if _is_escaped(text, match.start()):
+                continue  # ``\[text](target)`` is literal text
+            if _is_image_marker(text, match.start()):
+                continue  # ``![alt](src)`` is an image; ``\![alt]`` is a link
             add(match.start(), _inline_target(match.group(2)))
     else:
         def_starts = [start for start, _ in def_spans]
@@ -434,19 +529,37 @@ def extract_link_targets(
         for match in _LINK_OR_REF_RE.finditer(text):
             if in_definition(match.start()):
                 continue
-            if match.group(2) is not None:
-                add(match.start(), _inline_target(match.group(2)))
-            elif match.group(3) is not None:
+            if text[match.start()] == "!":
+                # Image form. A live marker is an image, consumed so its
+                # label cannot match as a shortcut reference on the next
+                # scan position; an escaped marker (``\![alt](target)``,
+                # ``\![alt][label]``, ``\![label]``) is a link.
+                if not _is_escaped(text, match.start()):
+                    continue
+                if match.group(2) is not None:
+                    add(match.start(), _inline_target(match.group(2)))
+                else:
+                    label = _normalize_label(
+                        match.group(3) or match.group(1) or ""
+                    )
+                    if label in merged:
+                        add(match.start(), merged[label])
+                continue
+            if _is_escaped(text, match.start()):
+                continue  # escaped opener (masking normally prevents this)
+            if _is_image_marker(text, match.start()):
+                continue  # image with a label the image form could not span
+            if match.group(5) is not None:
+                add(match.start(), _inline_target(match.group(5)))
+            elif match.group(6) is not None:
                 # Full `[text][label]`; collapsed `[label][]` reuses text.
-                label = _normalize_label(match.group(4) or match.group(3))
+                label = _normalize_label(match.group(7) or match.group(6))
                 if label in merged:
                     add(match.start(), merged[label])
-            elif match.group(5) is not None:
-                label = _normalize_label(match.group(5))
+            elif match.group(8) is not None:
+                label = _normalize_label(match.group(8))
                 if label in merged:
                     add(match.start(), merged[label])
-            # else: an image link, consumed so its label cannot match as a
-            # shortcut reference on the next scan position.
         found.extend(
             (offset, target)
             for offset, target in _html_link_targets(text)

@@ -48,7 +48,10 @@ raw-HTML anchors (`<a href="target">`) all count — in
 concept bodies and in `index.md` entries alike. Link-shaped text inside
 fenced code, inline code spans, or HTML comments is not a link: syntax
 examples and commented-out draft entries create no edges, dead links, or
-index coverage.
+index coverage. Neither is a backslash-escaped opener
+(`\[text](target)`, `\<a href="target">` render as literal text),
+while an escaped image marker (`\![alt](target)`) is a link, and an
+escaped `\]` inside a label does not terminate it.
 
 To fix them:
 

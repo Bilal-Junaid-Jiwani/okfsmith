@@ -4,6 +4,34 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.45.2] — 2026-12-23 {#v0-45-2}
+
+### Fixed {#v0-45-2-fixed}
+
+- **Backslash-escaped link syntax is literal text, not a link — and an
+  escaped image marker is a link.** Extraction knew code spans, fences,
+  and HTML comments were not links (0.43.1), but not CommonMark's other
+  literal-text form: `\[text](missing.md)` — how a bundle documents link
+  syntax in prose, or disables a draft entry — extracted anyway, gaining
+  phantom graph edges, false W001 dead links, and `index.md` orphan
+  coverage (W002) from an entry a reader cannot click. The same held for
+  an escaped shortcut (`\[label]`) and an escaped anchor opener
+  (`\<a href="missing.md">`). Conversely `\![alt](target)` was dropped
+  as an image even though the escaped character is the image marker
+  itself, so every renderer shows a link. Escaped link punctuation is
+  now placeholder-masked in one linear pass before scanning (so escape
+  soup like `\[` repeated stays fast, QA H3 posture) and restored in
+  extracted targets: escaped openers are literal, `\![alt](target)` /
+  `\![alt][label]` / `\![label]` are links, an even backslash run
+  (`\\[text](target)`, `\\![alt](img.png)`) keeps its CommonMark
+  meaning, and an escaped `\]` inside a label no longer terminates it —
+  `[title\]x](target)`, the form index/log generation itself writes for
+  a title containing `]`, now extracts instead of conferring no coverage.
+  Reference labels match with escapes resolved. Pinned by six tests in
+  `tests/test_links_fixes.py` (escaped openers, reference forms, escaped
+  image marker, escaped bracket in label, adversarial-input timing,
+  graph edges + orphan coverage + validator W001/W002).
+
 ## [0.45.1] — 2026-12-22 {#v0-45-1}
 
 ### Fixed {#v0-45-1-fixed}

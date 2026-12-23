@@ -687,3 +687,89 @@ def test_html_links_validator_w001_and_w002(tmp_path: Path):
     # so no W002 orphan warning for it.
     assert ("W001", "a.md") in codes
     assert ("W002", "a.md") not in codes
+
+
+# ---------------------------------------------------------------------------
+# Backslash-escaped link syntax is literal text (0.45.2)
+# ---------------------------------------------------------------------------
+
+
+def test_escaped_openers_are_not_links():
+    # CommonMark: \[text](target) renders as literal text. It used to
+    # extract anyway — phantom graph edges, false W001 dead links, and
+    # index coverage from an entry a reader cannot click. An even run of
+    # backslashes is an escaped backslash, so the link is live again.
+    body = r"\[gone](missing.md) [real](real.md) \\[also](also.md)"
+    assert extract_link_targets(body) == ["real.md", "also.md"]
+    assert extract_link_targets(r"\\\[gone](missing.md)") == []
+    # Escaped raw-HTML anchor opener likewise.
+    body = r"\<a href='missing.md'>x</a> <a href='real.md'>y</a>"
+    assert extract_link_targets(body) == ["real.md"]
+    assert extract_link_targets(r"\\<a href='real.md'>y</a>") == ["real.md"]
+
+
+def test_escaped_reference_forms_are_not_links():
+    # An escaped shortcut is literal text. In an escaped full reference
+    # the first bracket is literal, so the second stands alone as a
+    # shortcut reference — exactly how CommonMark renders it.
+    defs = "\n\n[ref]: missing.md\n"
+    assert extract_link_targets(r"\[ref]" + defs) == []
+    assert extract_link_targets(r"\[text][ref]" + defs) == ["missing.md"]
+    assert extract_link_targets(r"\\[text][ref]" + defs) == ["missing.md"]
+
+
+def test_escaped_image_marker_is_a_link():
+    # \![alt](target): the image marker is the escaped character, so the
+    # bracket is an ordinary link. \\! is an escaped backslash plus a live
+    # marker — an image again.
+    assert extract_link_targets(r"\![alt](real.md)") == ["real.md"]
+    assert extract_link_targets(r"\\![alt](img.png)") == []
+    assert extract_link_targets(r"\\\![alt](real.md)") == ["real.md"]
+    defs = "\n\n[ref]: real.md\n"
+    assert extract_link_targets(r"\![alt][ref]" + defs) == ["real.md"]
+    assert extract_link_targets(r"\![ref]" + defs) == ["real.md"]
+    assert extract_link_targets(r"![alt][ref]" + defs) == []
+
+
+def test_escaped_bracket_inside_label_does_not_terminate_it():
+    # [a\]b](target) — the form index/log generation writes for a title
+    # containing ] — is one link with label "a]b", not a truncated label
+    # followed by prose. Reference labels match with escapes resolved.
+    assert extract_link_targets(r"[title\]x](real.md)") == ["real.md"]
+    assert extract_link_targets(r"[a\]b][ref]" + "\n\n[ref]: real.md\n") == [
+        "real.md"
+    ]
+    assert extract_link_targets(r"[a\]b]" + "\n\n[a\\]b]: real.md\n") == ["real.md"]
+    # An image whose alt contains \] is still an image, not a link.
+    assert extract_link_targets(r"![a\]b](img.png) [x](real.md)") == ["real.md"]
+
+
+def test_escaped_link_soup_stays_fast():
+    for body in (r"\[" * 40000, r"[a\]" * 20000, r"\![a](b.md) " * 5000):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_escaped_links_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The escaped index entry confers no coverage on b; the entry
+            # whose title carries an escaped ] does reach a.
+            "index.md": "# I\n\n* [A \\] title](a.md)\n* \\[B](b.md)\n",
+            "a.md": _FM + r"Literal \[gone](missing.md), real [B](b.md)." + "\n",
+            "b.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == []
+    assert orphans(bundle) == ["b"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") not in codes
+    assert ("W002", "a.md") not in codes
+    assert ("W002", "b.md") in codes
