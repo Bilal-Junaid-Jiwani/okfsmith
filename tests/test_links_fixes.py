@@ -773,3 +773,103 @@ def test_escaped_links_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") not in codes
     assert ("W002", "a.md") not in codes
     assert ("W002", "b.md") in codes
+
+
+# ---------------------------------------------------------------------------
+# Balanced parentheses in inline destinations (0.45.3)
+# ---------------------------------------------------------------------------
+
+
+def test_balanced_parentheses_in_inline_destination():
+    # CommonMark destinations may carry balanced parentheses — b(1).md is
+    # the duplicate-download spelling, foo_(bar).md the Wikipedia one.
+    # Extraction excluded "(" from the paren content entirely, so every
+    # such link was invisible: no graph edge, no W001, no index coverage.
+    body = (
+        "[a](b(1).md) [b](foo_(bar).md) [c](b((c)).md) [d]((d).md) "
+        '![img](pic(1).png) [e](e.md "T")'
+    )
+    assert extract_link_targets(body) == [
+        "b(1).md",
+        "foo_(bar).md",
+        "b((c)).md",
+        "(d).md",
+        "e.md",
+    ]
+    # Same through the reference-aware scan (definitions present): an
+    # image with a parenthesized destination is still an image, and an
+    # escaped image marker is still a link.
+    body = r"![img](pic(1).png) \![a](b(1).md) [ref]" + "\n\n[ref]: r.md\n"
+    assert extract_link_targets(body) == ["b(1).md", "r.md"]
+
+
+def test_parenthesized_and_paren_carrying_titles():
+    # (title) is a valid CommonMark title — reference definitions already
+    # accepted it — but inline it made the whole link vanish. A quoted
+    # title containing parentheses did the same.
+    assert extract_link_targets("[t](b.md (The Title))") == ["b.md"]
+    assert extract_link_targets('[t](b.md "title (paren)")') == ["b.md"]
+    assert extract_link_targets("[t](b.md 'title (paren)')") == ["b.md"]
+    assert extract_link_targets("[t](<my doc.md> (The Title))") == ["my doc.md"]
+    # A balanced pair that is part of the destination is not a title:
+    # no whitespace before its "(" (or a suffix after it) keeps it.
+    assert extract_link_targets("[t](foo_(bar))") == ["foo_(bar)"]
+    assert extract_link_targets("[t](my doc (1).md)") == ["my doc (1).md"]
+    # Prose parentheses after a link are not swallowed into it.
+    assert extract_link_targets("[t](b.md) (prose)") == ["b.md"]
+
+
+def test_angle_wrapped_destination_may_contain_parentheses():
+    # Inside <...> parentheses are literal, so <a)b.md> names a)b.md.
+    # It used to extract the truncated target "<a".
+    assert extract_link_targets("[t](<a)b.md>)") == ["a)b.md"]
+    assert extract_link_targets("[t](<a)b.md> (Title))") == ["a)b.md"]
+    assert extract_link_targets('[t](<a(b.md> "Title (x)")') == ["a(b.md"]
+
+
+def test_escaped_parentheses_in_destination_resolve():
+    # b\(1\).md names the file b(1).md — the escape is spelling, not part
+    # of the filename. Same in a reference definition. A backslash before
+    # a non-punctuation character is literal and stays.
+    assert extract_link_targets(r"[t](b\(1\).md)") == ["b(1).md"]
+    assert extract_link_targets("[r]\n\n" + r"[r]: b\(1\).md" + "\n") == ["b(1).md"]
+    assert extract_link_targets(r"[t](dir\file.md)") == [r"dir\file.md"]
+
+
+def test_parenthesis_soup_stays_fast():
+    for body in (
+        "[a](" * 20000,
+        "[a](b(" * 20000,
+        "[a](" + "(x)" * 30000,
+        "[a](" + "((x))" * 20000,
+        "[t](b.md (title)) " * 5000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_parenthesized_links_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The index entry carries a parenthesized title; the concept
+            # it names has parentheses in its filename.
+            "index.md": "# I\n\n* [B](b(1).md (The B))\n",
+            "a.md": _FM + "See [B](b(1).md) and [gone](gone(1).md).\n",
+            "b(1).md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b(1)"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "gone(1).md"}]
+    # The titled index entry reaches b(1); a and c are reached by nothing.
+    assert orphans(bundle) == ["a", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") in codes
+    assert ("W002", "b(1).md") not in codes
+    assert ("W002", "c.md") in codes

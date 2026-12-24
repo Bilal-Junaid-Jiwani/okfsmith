@@ -51,7 +51,10 @@ examples and commented-out draft entries create no edges, dead links, or
 index coverage. Neither is a backslash-escaped opener
 (`\[text](target)`, `\<a href="target">` render as literal text),
 while an escaped image marker (`\![alt](target)`) is a link, and an
-escaped `\]` inside a label does not terminate it.
+escaped `\]` inside a label does not terminate it. Inline destinations
+may carry balanced parentheses (`[text](b(1).md)`), a title in any of
+the three CommonMark forms (`"title"`, `'title'`, `(title)`), and
+parentheses inside an angle-wrapped destination (`[text](<a)b.md>)`).
 
 To fix them:
 

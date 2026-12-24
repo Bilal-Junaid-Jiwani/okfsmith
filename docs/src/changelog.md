@@ -4,6 +4,37 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.45.3] — 2026-12-24 {#v0-45-3}
+
+### Fixed {#v0-45-3-fixed}
+
+- **Inline destinations may carry balanced parentheses, and a
+  parenthesized title no longer makes the link vanish.** CommonMark
+  allows balanced parentheses in a bare destination — `b(1).md` is the
+  duplicate-download spelling, `foo_(bar).md` the Wikipedia one — and
+  three title forms, but extraction excluded `(` from the inline paren
+  content entirely: `[t](b(1).md)`, `[t](b.md (The Title))` (a title
+  form reference definitions already accepted), and a quoted title
+  containing parentheses (`[t](b.md "title (paren)")`) extracted
+  nothing at all — no graph edge, no W001 for a dead one, and an
+  `index.md` entry written that way conferred no orphan coverage
+  (W002) — while an angle-wrapped destination containing a parenthesis
+  (`[t](<a)b.md>)`) extracted the truncated target `<a`. The shared
+  paren-content pattern now follows the destination grammar: balanced
+  pairs (nested two deep) in a bare destination, parentheses literal
+  inside `<...>`, and all three title forms stripped — without
+  swallowing a balanced pair that belongs to the destination itself
+  (`foo_(bar)` keeps its parentheses) or prose parentheses after the
+  link. Backslash-escaped punctuation in a destination also resolves
+  to the character it names (`b\(1\).md` is the file `b(1).md`, in
+  reference definitions too), while a backslash before a
+  non-punctuation character stays literal. Each character class still
+  excludes its delimiter, so parenthesis soup stays linear (QA H3
+  posture). Pinned by six tests in `tests/test_links_fixes.py`
+  (balanced destinations, title forms, angle-wrapped parentheses,
+  escaped parentheses, adversarial-input timing, graph edges + orphan
+  coverage + validator W001/W002).
+
 ## [0.45.2] — 2026-12-23 {#v0-45-2}
 
 ### Fixed {#v0-45-2-fixed}

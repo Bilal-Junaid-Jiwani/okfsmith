@@ -42,25 +42,45 @@ from okfsmith.core.spec import RESERVED_FILES
 #: ``[^\\]]*`` label and ``[^)\\s]+`` target groups were quadratic on crafted
 #: input (``[`` x 40000 took ~13 s; ``[a](`` x 20000 took ~130 s). The label
 #: group excludes unescaped ``[`` (nested ``[[a](b.md)](c.md)`` still extracts
-#: ``b.md`` via the inner match) and the paren-content group excludes ``(``.
-#: A backslash-escaped character inside the label (``[a\\]b](target)`` — the
-#: form index/log generation writes for titles containing ``]``) does not
-#: terminate the label. Targets may contain spaces (QA L4); an optional
-#: CommonMark ``"title"`` (or ``'title'``) suffix is stripped in
-#: :func:`extract_link_targets`.
+#: ``b.md`` via the inner match). A backslash-escaped character inside the
+#: label (``[a\\]b](target)`` — the form index/log generation writes for
+#: titles containing ``]``) does not terminate the label. Targets may contain
+#: spaces (QA L4); an optional CommonMark title suffix (``"title"``,
+#: ``'title'``, or ``(title)``) is stripped in :func:`extract_link_targets`.
+#:
+#: The paren content itself follows CommonMark's destination grammar: a bare
+#: destination may carry *balanced* parentheses (``foo_(bar).md``,
+#: ``b(1).md`` — the duplicate-download spelling), nested two deep, and an
+#: angle-wrapped destination may contain parentheses outright
+#: (``<a)b.md>``). The previous content group excluded ``(`` entirely, so
+#: every such link was invisible — no graph edge, no W001, no index
+#: coverage — and a parenthesized title (valid CommonMark, and already
+#: accepted in reference definitions) made the whole link vanish, while
+#: ``<a)b.md>`` extracted the truncated target ``<a``. Each character class
+#: still excludes its delimiter, so the scan stays linear on paren soup:
+#: a ``(`` can only be consumed by the balanced-pair alternative, never by
+#: the plain run, so there is no ambiguous partitioning to backtrack over.
+_PAREN_CONTENT = (
+    r"(?:\s*<[^<>\n]*>"  # angle-wrapped destination: parens are literal inside
+    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*"
+    r"|(?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)"  # bare: balanced parens
+)
 _LINK_RE = re.compile(
     r"\[((?:\\[\s\S]|[^\[\]\\])*)\]"  # label: may span lines, no unescaped brackets
     r"\("  # opening paren (must directly follow "]", per CommonMark)
-    r"([^()\n]*)"  # raw paren content: target + optional title, no parens
+    "(" + _PAREN_CONTENT + ")"  # raw paren content: target + optional title
     r"\)"
 )
 
 #: Matches URI schemes (``https:``, ``mailto:``) and other external targets.
 _EXTERNAL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
-#: Trailing CommonMark title suffix (``"..."`` or ``'...'``) stripped from the
-#: raw paren content to recover the bare link target (QA M12).
-_TITLE_SUFFIX_RE = re.compile(r"""\s+("[^"]*"|'[^']*')\s*$""")
+#: Trailing CommonMark title suffix (``"..."``, ``'...'``, or ``(...)``)
+#: stripped from the raw paren content to recover the bare link target
+#: (QA M12). The parenthesized form needs the whitespace before it, so a
+#: destination that merely ends in a balanced pair (``b(1).md``,
+#: ``foo_(bar)``) keeps its parentheses.
+_TITLE_SUFFIX_RE = re.compile(r"""\s+("[^"]*"|'[^']*'|\([^()]*\))\s*$""")
 
 #: Maximum body length scanned for links. A hard cap (QA H3) so multi-megabyte
 #: bodies cannot be used for CPU-exhaustion DoS; links past the cap are not
@@ -105,8 +125,8 @@ _REF_DEF_RE = re.compile(
 _LINK_OR_REF_RE = re.compile(
     # image form: alt, paren content, ref label — groups 1-3
     r"!\[((?:\\[\s\S]|[^\[\]\\])*)\]"
-    r"(?:\(([^()\n]*)\)|\[((?:\\[^\n]|[^\[\]\n\\])*)\])?"
-    r"|\[((?:\\[\s\S]|[^\[\]\\])*)\]\(([^()\n]*)\)"  # inline: groups 4-5
+    r"(?:\((" + _PAREN_CONTENT + r")\)|\[((?:\\[^\n]|[^\[\]\n\\])*)\])?"
+    r"|\[((?:\\[\s\S]|[^\[\]\\])*)\]\((" + _PAREN_CONTENT + r")\)"  # inline: 4-5
     # full/collapsed: groups 6-7
     r"|\[((?:\\[^\n]|[^\[\]\n\\])+)\]\[((?:\\[^\n]|[^\[\]\n\\])*)\]"
     r"|\[((?:\\[^\n]|[^\[\]\n\\])+)\](?![\[(])"  # shortcut: group 8
@@ -342,7 +362,12 @@ def _reference_definitions(
         if target.startswith("<") and target.endswith(">") and len(target) >= 2:
             target = target[1:-1].strip()
         if target:
-            definitions[label] = _unmask_escaped(target)
+            # Backslash escapes in a destination name the escaped character
+            # itself (``b\(1\).md`` is the file ``b(1).md``), exactly as in
+            # an inline destination — see :func:`_inline_target`.
+            definitions[label] = _ESCAPED_PUNCT_RE.sub(
+                r"\1", _unmask_escaped(target)
+            )
     return definitions, spans
 
 
@@ -449,7 +474,9 @@ def _html_link_targets(text: str) -> list[tuple[int, str]]:
 
 def _inline_target(content: str) -> str:
     """Bare target from raw inline-link paren content (title stripped)."""
-    # Strip an optional trailing CommonMark title: `[t](b.md "The B")`.
+    # Strip an optional trailing CommonMark title: `[t](b.md "The B")`,
+    # `[t](b.md (The B))` — but never a balanced pair that is part of the
+    # destination itself (`[t](b(1).md)` has no whitespace before its `(`).
     title_match = _TITLE_SUFFIX_RE.search(content)
     if title_match:
         content = content[: title_match.start()]
@@ -457,7 +484,11 @@ def _inline_target(content: str) -> str:
     content = content.strip()
     if content.startswith("<") and content.endswith(">") and len(content) >= 2:
         content = content[1:-1].strip()
-    return _unmask_escaped(content)
+    # Backslash escapes in a destination name the escaped character itself:
+    # `[t](b\(1\).md)` names `b(1).md`, not a file with literal backslashes
+    # in its name. Only ASCII punctuation escapes resolve (CommonMark), so
+    # a Windows-style `dir\file.md` keeps its backslash.
+    return _ESCAPED_PUNCT_RE.sub(r"\1", _unmask_escaped(content))
 
 
 def extract_link_targets(
@@ -467,8 +498,11 @@ def extract_link_targets(
 
     This is the single shared link-extraction implementation, also used by the
     validator (which must not define its own link regex). Supports CommonMark
-    inline links (bare targets, spaces allowed, QA L4; ``<angle-wrapped>``
-    targets; an optional ``"title"``/``'title'`` suffix, stripped) and
+    inline links (bare targets, spaces allowed, QA L4, balanced parentheses
+    in the destination — ``b(1).md`` — and backslash-escaped punctuation
+    resolved to the character it names; ``<angle-wrapped>`` targets, which
+    may contain parentheses outright; an optional ``"title"``/``'title'``/
+    ``(title)`` suffix, stripped) and
     reference-style links — full ``[text][label]``, collapsed ``[label][]``,
     and shortcut ``[label]`` — resolved through the body's
     ``[label]: target`` definitions (label matching is case- and
