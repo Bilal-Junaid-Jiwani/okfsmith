@@ -4,6 +4,19 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.45.4] — 2026-12-25 {#v0-45-4}
+
+### Changed {#v0-45-4-changed}
+
+- **Website, docs and screenshots brought current; one logo everywhere.**
+  Dashboard screenshots were from v0.8.6 — regenerated fresh from the
+  current dashboard (overview, ingest, graph, chat) as WebP. The anvil
+  mark was refined (sharp horn, tapered waist, spark dot) and the same
+  logo/favicon now ships in the README, dashboard, website, docs and a
+  new og/social image. Docs CLI reference now includes the `dashboard`
+  command, and the docs homepage links the dashboard guide and latest
+  release.
+
 ## [0.45.3] — 2026-12-24 {#v0-45-3}
 
 ### Fixed {#v0-45-3-fixed}

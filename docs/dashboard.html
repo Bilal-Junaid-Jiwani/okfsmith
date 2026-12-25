@@ -11,6 +11,8 @@
   <meta property="og:url" content="https://bilal-junaid-jiwani.github.io/okfsmith/dashboard.html">
   <meta property="og:site_name" content="okfsmith docs">
   <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://bilal-junaid-jiwani.github.io/okfsmith/assets/img/og.png">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="Web dashboard — okfsmith docs">
   <meta name="twitter:description" content="The okfsmith web dashboard — launch it, ingest documents, explore the knowledge graph, and chat with your bundles, all in the browser. Local-first, offline, token-secured.">
@@ -131,7 +133,7 @@
         <h2 id="what-it-is">What it is</h2>
 <p>The dashboard is a local web UI for everything okfsmith does. Same bundles, same CLI underneath — but visual: drag-and-drop ingest, a clickable knowledge graph, grounded chat with citations, validation, eval, and settings, all in one dark, offline interface.</p>
 <p>It covers all ten product areas: <strong>Overview, Ingest, Explore, Temporal, Chat, Validate, MCP, Eval, Doctor, Settings</strong>.</p>
-<p><img src="assets/img/dashboard-overview.png" alt="The okfsmith dashboard overview page" loading="lazy"></p>
+<p><img src="assets/img/dashboard-overview.webp" alt="The okfsmith dashboard overview page" loading="lazy"></p>
 <h2 id="launch">Launch it</h2>
 <p>One command, from anywhere:</p>
 <pre class="codeblock" data-lang="bash"><code>okfsmith dashboard
@@ -145,11 +147,11 @@ okfsmith dashboard --no-open     # don't auto-open the browser
 <p>The landing page shows your bundles at a glance: concept counts, trust tier mix, recent activity, and validation status. Empty states are honest — a fresh install shows zero bundles and tells you exactly how to create the first one.</p>
 <h2 id="ingest">Ingest documents</h2>
 <p>The Ingest page is the fastest way to build a bundle. Drag PDF or Markdown files onto the drop zone (or click to browse), pick a target bundle or name a new one, and hit <strong>Start ingest</strong>.</p>
-<p><img src="assets/img/dashboard-ingest.png" alt="Ingesting documents in the dashboard" loading="lazy"></p>
+<p><img src="assets/img/dashboard-ingest.webp" alt="Ingesting documents in the dashboard" loading="lazy"></p>
 <p>You watch the real pipeline run — <strong>parse → chunk → embed → validate → index</strong> — with per-file progress. It is the same pipeline as <code>okfsmith ingest</code> on the CLI; the dashboard just makes it visible. The <strong>Sources &amp; sync</strong> tab lists every ingested file with its SHA-256, so you can re-sync changed sources later (see <a href="syncing.html">Syncing sources</a>).</p>
 <h2 id="explore">Explore the knowledge graph</h2>
 <p>The Explore page renders your bundle as an interactive knowledge graph: colored clusters of related concepts, labels inside the circles, and arrows showing how concepts link to each other. Bigger circles are hubs — concepts with the most connections.</p>
-<p><img src="assets/img/dashboard-graph.png" alt="The dashboard knowledge graph" loading="lazy"></p>
+<p><img src="assets/img/dashboard-graph.webp" alt="The dashboard knowledge graph" loading="lazy"></p>
 <p>What you can do:</p>
 <ul>
 <li><strong>Click any node</strong> to inspect the concept: its full text, trust tier, sources, and validation state.
@@ -166,7 +168,7 @@ okfsmith dashboard --no-open     # don't auto-open the browser
 <p>The graph is built live from your bundle through the API — no mock data. Below is a real example: 20 research PDFs ingested into one bundle. Each node is a paper; clicking one shows its title, source filename, and extracted text.</p>
 <h2 id="chat">Chat with citations</h2>
 <p>The Chat page is the dashboard version of <code>okfsmith chat</code>: ask questions over the selected bundle and get answers grounded in your documents, with citations you can click.</p>
-<p><img src="assets/img/dashboard-chat.png" alt="Chatting with a bundle in the dashboard" loading="lazy"></p>
+<p><img src="assets/img/dashboard-chat.webp" alt="Chatting with a bundle in the dashboard" loading="lazy"></p>
 <ul>
 <li>Every answer cites the exact concepts it used — click a citation to read the source.
 </li>

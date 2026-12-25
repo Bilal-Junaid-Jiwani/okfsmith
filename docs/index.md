@@ -9,6 +9,7 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 
 - [Install](install.html) — requirements, extras, shell completion
 - [Quickstart](quickstart.html) — your first bundle in five minutes
+- [Web dashboard](dashboard.html) — the local UI: ingest, explore the graph, chat with citations
 - [Commands](cli.html) — full CLI reference with examples
 - [Ingesting & parsing](ingesting.html) — what `ingest` does stage by stage: PDF / Office / Notion inputs and parser tiers
 - [LLM providers](providers.html) — Ollama, API keys, model configuration
@@ -18,6 +19,10 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 - [Troubleshooting](troubleshooting.html) — common failures and fixes
 - [FAQ](faq.html) — short answers
 - [Architecture overview](https://github.com/Bilal-Junaid-Jiwani/okfsmith/blob/master/docs/OVERVIEW.md) — the eight-stage pipeline map
+
+## Latest release
+
+**v0.45.4** — fresh dashboard screenshots, one consistent logo everywhere, and docs brought current with the CLI (including the `dashboard` command). Recent work: accent-insensitive search (cafe finds café), reference-style and raw-HTML links in the graph, and link extraction that matches CommonMark exactly.
 
 ## Facts that matter
 

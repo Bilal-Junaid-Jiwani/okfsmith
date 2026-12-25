@@ -623,6 +623,23 @@ Full REPL walkthrough on [Interactive chat](chat.html); providers and keys on [P
 
 ---
 
+## okfsmith dashboard
+
+Serve the local web dashboard (loopback only): overview, drag-and-drop
+ingest, knowledge graph, grounded chat, validation, MCP, eval, doctor
+and settings in one offline interface.
+
+```bash
+okfsmith dashboard
+okfsmith dashboard --port 9000   # pick a port
+okfsmith dashboard --no-open     # don't auto-open the browser
+```
+
+It binds to `127.0.0.1` only and prints a one-time token URL. Full
+walkthrough with screenshots: [Web dashboard](dashboard.html).
+
+---
+
 ## okfsmith mcp
 
 Serve the bundle over MCP (Model Context Protocol) so agents can read it.

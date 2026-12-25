@@ -14,7 +14,7 @@ eval, and settings, all in one dark, offline interface.
 It covers all ten product areas: **Overview, Ingest, Explore, Temporal,
 Chat, Validate, MCP, Eval, Doctor, Settings**.
 
-![The okfsmith dashboard overview page](assets/img/dashboard-overview.png)
+![The okfsmith dashboard overview page](assets/img/dashboard-overview.webp)
 
 ## Launch it {#launch}
 
@@ -54,7 +54,7 @@ The Ingest page is the fastest way to build a bundle. Drag PDF or
 Markdown files onto the drop zone (or click to browse), pick a target
 bundle or name a new one, and hit **Start ingest**.
 
-![Ingesting documents in the dashboard](assets/img/dashboard-ingest.png)
+![Ingesting documents in the dashboard](assets/img/dashboard-ingest.webp)
 
 You watch the real pipeline run — **parse → chunk → embed → validate →
 index** — with per-file progress. It is the same pipeline as
@@ -70,7 +70,7 @@ colored clusters of related concepts, labels inside the circles, and
 arrows showing how concepts link to each other. Bigger circles are
 hubs — concepts with the most connections.
 
-![The dashboard knowledge graph](assets/img/dashboard-graph.png)
+![The dashboard knowledge graph](assets/img/dashboard-graph.webp)
 
 What you can do:
 
@@ -96,7 +96,7 @@ The Chat page is the dashboard version of `okfsmith chat`: ask questions
 over the selected bundle and get answers grounded in your documents,
 with citations you can click.
 
-![Chatting with a bundle in the dashboard](assets/img/dashboard-chat.png)
+![Chatting with a bundle in the dashboard](assets/img/dashboard-chat.webp)
 
 - Every answer cites the exact concepts it used — click a citation to
   read the source.

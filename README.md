@@ -18,7 +18,7 @@ provenance (`sources[]`), a trust tier, and lifecycle metadata, and every
 bundle is checked by a built-in §11 validator. Serve it to your agents with
 one MCP command.
 
-![okfsmith dashboard — knowledge overview](https://raw.githubusercontent.com/Bilal-Junaid-Jiwani/okfsmith/master/docs/assets/img/dashboard-overview.png)
+![okfsmith dashboard — knowledge overview](https://raw.githubusercontent.com/Bilal-Junaid-Jiwani/okfsmith/master/docs/assets/img/dashboard-overview.webp)
 
 ## 60-second quickstart
 
@@ -167,8 +167,8 @@ a fresh login token on every launch, and loads zero third-party
 resources — the entire UI is packaged with okfsmith and works fully
 offline. Same bundles, same CLI underneath.
 
-![okfsmith dashboard overview](https://raw.githubusercontent.com/Bilal-Junaid-Jiwani/okfsmith/master/docs/assets/img/dashboard-overview.png)
-![okfsmith dashboard knowledge graph](https://raw.githubusercontent.com/Bilal-Junaid-Jiwani/okfsmith/master/docs/assets/img/dashboard-graph.png)
+![okfsmith dashboard overview](https://raw.githubusercontent.com/Bilal-Junaid-Jiwani/okfsmith/master/docs/assets/img/dashboard-overview.webp)
+![okfsmith dashboard knowledge graph](https://raw.githubusercontent.com/Bilal-Junaid-Jiwani/okfsmith/master/docs/assets/img/dashboard-graph.webp)
 
 Full walkthrough with screenshots: [Web dashboard
 guide](https://bilal-junaid-jiwani.github.io/okfsmith/dashboard.html).
