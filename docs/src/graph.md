@@ -55,6 +55,10 @@ escaped `\]` inside a label does not terminate it. Inline destinations
 may carry balanced parentheses (`[text](b(1).md)`), a title in any of
 the three CommonMark forms (`"title"`, `'title'`, `(title)`), and
 parentheses inside an angle-wrapped destination (`[text](<a)b.md>)`).
+Link text may carry balanced bracket pairs (`[a [b] c](target.md)`) and
+a badge image (`[![alt](img.png)](target.md)` counts as a link to
+`target.md`, never to the image), while a link inside link text keeps
+the inner target.
 
 To fix them:
 

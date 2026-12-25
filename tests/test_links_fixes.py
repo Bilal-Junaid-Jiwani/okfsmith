@@ -873,3 +873,94 @@ def test_parenthesized_links_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") in codes
     assert ("W002", "b(1).md") not in codes
     assert ("W002", "c.md") in codes
+
+
+# ---------------------------------------------------------------------------
+# Badge links / balanced brackets in link text
+# ---------------------------------------------------------------------------
+
+
+def test_badge_link_extracts_outer_target_not_image():
+    # [![alt](img.png)](target) — the spelling every README badge uses.
+    # The inner image is an image; the outer link is the link.
+    assert extract_link_targets("[![alt](img.png)](target.md)") == ["target.md"]
+    assert extract_link_targets("[![alt](img.png) text](t.md)") == ["t.md"]
+    assert extract_link_targets("[text ![alt](i.png)](t.md)") == ["t.md"]
+    # Titles on either destination, reference/shortcut image forms.
+    assert extract_link_targets('[![a](i.png "T")](t.md "U")') == ["t.md"]
+    assert extract_link_targets("[![a][img]](t.md)") == ["t.md"]
+    assert extract_link_targets("[![a]](t.md)") == ["t.md"]
+    # A badge with no outer link, and an image whose alt is a badge,
+    # stay images — nothing extracts.
+    assert extract_link_targets("![alt](img.png)") == []
+    assert extract_link_targets("![![alt](i.png)](img2.png)") == []
+    # Masked contexts stay masked; document order is kept.
+    assert extract_link_targets("`[![a](i.png)](t.md)`") == []
+    assert extract_link_targets("[![a](i.png)](t.md) [b](u.md)") == ["t.md", "u.md"]
+
+
+def test_balanced_brackets_in_link_text():
+    assert extract_link_targets("[a [b] c](target.md)") == ["target.md"]
+    assert extract_link_targets("[a [b] [c]](t.md)") == ["t.md"]
+    assert extract_link_targets("[a ! b](t.md)") == ["t.md"]
+    # Ordinary bracketed prose is still literal text.
+    assert extract_link_targets("array[0] and [TODO]") == []
+
+
+def test_link_inside_link_text_keeps_inner_precedence():
+    # CommonMark: links may not contain links — the inner one wins and
+    # the outer brackets are literal text.
+    assert extract_link_targets("[a [b](inner.md)](outer.md)") == ["inner.md"]
+    body = "[a [b][ref]](outer.md)\n\n[ref]: inner.md\n"
+    assert extract_link_targets(body) == ["inner.md"]
+
+
+def test_badge_text_in_reference_links():
+    body = "[![alt](i.png)][tgt]\n\n[tgt]: target.md\n"
+    assert extract_link_targets(body) == ["target.md"]
+    body = "[![alt][img]][tgt]\n\n[img]: i.png\n[tgt]: target.md\n"
+    assert extract_link_targets(body) == ["target.md"]
+    body = "[a [b] c][tgt]\n\n[tgt]: target.md\n"
+    assert extract_link_targets(body) == ["target.md"]
+    # The plain reference forms are unchanged.
+    body = "[t][tgt] [tgt][] [tgt]\n\n[tgt]: target.md\n"
+    assert extract_link_targets(body) == ["target.md"]
+
+
+def test_bracket_soup_stays_fast():
+    for body in (
+        "[a]" * 20000,
+        "[![a](b)]" * 10000,
+        "[![a](" * 20000,
+        "[[a]]" * 20000,
+        "[a [b] " * 10000,
+        "[!" * 20000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_badge_links_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The index entry is a badge link; it reaches b.
+            "index.md": "# I\n\n* [![B](badge.png)](b.md)\n",
+            "a.md": _FM + "See [![B](badge.png)](b.md) and [![G](g.png)](gone.md).\n",
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "gone.md"}]
+    # The badge index entry reaches b; a and c are reached by nothing.
+    assert orphans(bundle) == ["a", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") in codes
+    assert ("W002", "b.md") not in codes
+    assert ("W002", "c.md") in codes

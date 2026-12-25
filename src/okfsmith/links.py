@@ -40,8 +40,9 @@ from okfsmith.core.spec import RESERVED_FILES
 #: that delimiter's opener, so a failed match attempt gives up after O(1) extra
 #: characters instead of scanning to end-of-input. The old pattern's
 #: ``[^\\]]*`` label and ``[^)\\s]+`` target groups were quadratic on crafted
-#: input (``[`` x 40000 took ~13 s; ``[a](`` x 20000 took ~130 s). The label
-#: group excludes unescaped ``[`` (nested ``[[a](b.md)](c.md)`` still extracts
+#: input (``[`` x 40000 took ~13 s; ``[a](`` x 20000 took ~130 s). The text
+#: group admits only a bounded number of balanced inner pairs / badge
+#: images (see ``_LABEL``; nested ``[[a](b.md)](c.md)`` still extracts
 #: ``b.md`` via the inner match). A backslash-escaped character inside the
 #: label (``[a\\]b](target)`` — the form index/log generation writes for
 #: titles containing ``]``) does not terminate the label. Targets may contain
@@ -65,8 +66,33 @@ _PAREN_CONTENT = (
     r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*"
     r"|(?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)"  # bare: balanced parens
 )
+
+#: Link *text* (and image alt text): CommonMark allows balanced bracket
+#: pairs inside it — ``[a [b] c](target)`` — and, the spelling every
+#: README badge uses, a whole image: ``[![alt](img.png)](target)``.
+#: The label pattern used to exclude unescaped ``[`` outright, so a
+#: badge link extracted nothing at all (the inner image is dropped as
+#: an image, the outer link never matched): no graph edge, no W001 for
+#: a dead badge target, and an ``index.md`` badge entry conferred no
+#: orphan coverage (W002). The text now admits a bounded number of
+#: inner forms — an image (inline or reference) or a balanced pair
+#: that is not itself a link: ``[a [b](inner.md)](outer.md)`` keeps
+#: CommonMark's inner-link precedence, because a pair followed by
+#: ``(``/``[`` is not admitted as label content and the scanner goes
+#: on to match the inner link instead. The inner count is capped
+#: (four — badges need one) and every run excludes its delimiter, so
+#: bracket soup stays linear: an uncapped label would rescan
+#: ``[a][a][a]...`` from every ``[`` (QA H3 posture). A lone ``!`` is
+#: plain text; ``!`` only starts the image form when a ``[`` follows.
+_LABEL_PLAIN = r"(?:\\[\s\S]|[^\[\]\\!]|!(?!\[))*"
+_LABEL_INNER = (
+    r"(?:!\[(?:\\[\s\S]|[^\[\]\\])*\]"  # image inside the text (badge)
+    r"(?:\(" + _PAREN_CONTENT + r"\)|\[(?:\\[^\n]|[^\[\]\n\\])*\])?"
+    r"|\[(?:\\[\s\S]|[^\[\]\\])*\](?![\[(]))"  # balanced pair, not a link
+)
+_LABEL = _LABEL_PLAIN + r"(?:" + _LABEL_INNER + _LABEL_PLAIN + r"){0,4}"
 _LINK_RE = re.compile(
-    r"\[((?:\\[\s\S]|[^\[\]\\])*)\]"  # label: may span lines, no unescaped brackets
+    r"\[(" + _LABEL + r")\]"  # text: may span lines, balanced brackets inside
     r"\("  # opening paren (must directly follow "]", per CommonMark)
     "(" + _PAREN_CONTENT + ")"  # raw paren content: target + optional title
     r"\)"
@@ -124,11 +150,14 @@ _REF_DEF_RE = re.compile(
 #: as CommonMark renders it.
 _LINK_OR_REF_RE = re.compile(
     # image form: alt, paren content, ref label — groups 1-3
-    r"!\[((?:\\[\s\S]|[^\[\]\\])*)\]"
+    r"!\[(" + _LABEL + r")\]"
     r"(?:\((" + _PAREN_CONTENT + r")\)|\[((?:\\[^\n]|[^\[\]\n\\])*)\])?"
-    r"|\[((?:\\[\s\S]|[^\[\]\\])*)\]\((" + _PAREN_CONTENT + r")\)"  # inline: 4-5
-    # full/collapsed: groups 6-7
-    r"|\[((?:\\[^\n]|[^\[\]\n\\])+)\]\[((?:\\[^\n]|[^\[\]\n\\])*)\]"
+    r"|\[(" + _LABEL + r")\]\((" + _PAREN_CONTENT + r")\)"  # inline: 4-5
+    # full/collapsed: groups 6-7. The text is link text, so it admits
+    # the same balanced pairs / badge image as the inline form
+    # (``[![alt](img.png)][label]``); the label itself still may not
+    # contain unescaped brackets (CommonMark link-label rule).
+    r"|\[(" + _LABEL + r")\]\[((?:\\[^\n]|[^\[\]\n\\])*)\]"
     r"|\[((?:\\[^\n]|[^\[\]\n\\])+)\](?![\[(])"  # shortcut: group 8
 )
 
@@ -502,8 +531,12 @@ def extract_link_targets(
     in the destination — ``b(1).md`` — and backslash-escaped punctuation
     resolved to the character it names; ``<angle-wrapped>`` targets, which
     may contain parentheses outright; an optional ``"title"``/``'title'``/
-    ``(title)`` suffix, stripped) and
-    reference-style links — full ``[text][label]``, collapsed ``[label][]``,
+    ``(title)`` suffix, stripped; link text may carry balanced bracket
+    pairs and a badge image — ``[![alt](img.png)](target)`` extracts
+    ``target``, never the image — while a link inside link text keeps
+    CommonMark's inner precedence) and
+    reference-style links — full ``[text][label]`` (badge text included),
+    collapsed ``[label][]``,
     and shortcut ``[label]`` — resolved through the body's
     ``[label]: target`` definitions (label matching is case- and
     whitespace-insensitive; the first definition wins; an unused definition

@@ -5,6 +5,29 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.45.5] - 2026-12-25
+
+### Fixed
+
+- **Badge links and balanced brackets in link text are real links.**
+  CommonMark link text may carry balanced bracket pairs
+  (`[a [b] c](target.md)`) and, the spelling every README badge uses, a
+  whole image (`[![alt](img.png)](target.md)`). Extraction excluded
+  unescaped `[` from link text outright, so a badge link extracted
+  nothing at all — the inner image dropped as an image, the outer link
+  never matched — gaining no graph edge, no W001 for a dead badge
+  target, and no orphan coverage (W002) from an `index.md` badge
+  entry. Link text (inline, full-reference, and image alt) now admits
+  a bounded number of inner forms — an image in any of its spellings,
+  or a balanced pair that is not itself a link, so
+  `[a [b](inner.md)](outer.md)` keeps CommonMark's inner-link
+  precedence — while the reference label itself still may not contain
+  unescaped brackets. The inner count is capped and every run excludes
+  its delimiter, so bracket soup stays linear (QA H3 posture). Pinned
+  by six tests in `tests/test_links_fixes.py` (badge forms, balanced
+  brackets, inner precedence, badge reference text, adversarial-input
+  timing, graph edges + orphan coverage + validator W001/W002).
+
 ## [0.45.4] - 2026-12-25
 
 ### Changed
