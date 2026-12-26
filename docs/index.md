@@ -22,7 +22,7 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 
 ## Latest release
 
-**v0.45.5** — badge links (`[![alt](img.png)](target.md)`) and balanced brackets in link text now count in the graph and validation. Recent work: fresh dashboard screenshots with one consistent logo everywhere, accent-insensitive search (cafe finds café), and reference-style and raw-HTML links in the graph.
+**v0.45.6** — reference-link labels that wrap across a line break in hard-wrapped documents now count in the graph and validation. Recent work: badge links and balanced brackets in link text, fresh dashboard screenshots with one consistent logo everywhere, and accent-insensitive search (cafe finds café).
 
 ## Facts that matter
 

@@ -58,7 +58,9 @@ parentheses inside an angle-wrapped destination (`[text](<a)b.md>)`).
 Link text may carry balanced bracket pairs (`[a [b] c](target.md)`) and
 a badge image (`[![alt](img.png)](target.md)` counts as a link to
 `target.md`, never to the image), while a link inside link text keeps
-the inner target.
+the inner target. Reference labels may wrap across a line break
+in hard-wrapped documents (`[foo` / `bar]` matches a `[foo bar]:`
+definition), but never across a blank line.
 
 To fix them:
 

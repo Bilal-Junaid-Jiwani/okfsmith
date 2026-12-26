@@ -85,9 +85,25 @@ _PAREN_CONTENT = (
 #: ``[a][a][a]...`` from every ``[`` (QA H3 posture). A lone ``!`` is
 #: plain text; ``!`` only starts the image form when a ``[`` follows.
 _LABEL_PLAIN = r"(?:\\[\s\S]|[^\[\]\\!]|!(?!\[))*"
+
+#: A reference *label* (the second bracket pair, a shortcut's only pair, or
+#: a definition's label): no unescaped brackets, at most 999 characters
+#: (CommonMark), and line breaks are ordinary whitespace — a hard-wrapped
+#: document wraps long labels mid-bracket (``[foo\nbar]``), and label
+#: matching folds the break to one space. A *blank* line still ends the
+#: label: it ends the paragraph, so ``[foo\n\nbar]`` is not one label.
+#: The label patterns used to exclude ``\n`` outright, so every wrapped
+#: reference link was invisible — no graph edge, no W001 for a dead one,
+#: and an ``index.md`` entry resolved through a wrapped definition label
+#: conferred no orphan coverage (W002) — while the collapsed form, whose
+#: text is link text, already wrapped fine. Every character class still
+#: excludes its delimiter (a scan stops at the next ``[``), so bracket
+#: soup stays linear (QA H3 posture).
+_REF_LABEL_CHAR = r"(?:\\[^\n]|[^\[\]\n\\]|\n(?![ \t]*\n))"
+_REF_LABEL = _REF_LABEL_CHAR + r"{0,999}"
 _LABEL_INNER = (
     r"(?:!\[(?:\\[\s\S]|[^\[\]\\])*\]"  # image inside the text (badge)
-    r"(?:\(" + _PAREN_CONTENT + r"\)|\[(?:\\[^\n]|[^\[\]\n\\])*\])?"
+    r"(?:\(" + _PAREN_CONTENT + r"\)|\[" + _REF_LABEL + r"\])?"
     r"|\[(?:\\[\s\S]|[^\[\]\\])*\](?![\[(]))"  # balanced pair, not a link
 )
 _LABEL = _LABEL_PLAIN + r"(?:" + _LABEL_INNER + _LABEL_PLAIN + r"){0,4}"
@@ -128,7 +144,7 @@ _MAX_LINK_SCAN_LEN = 1_000_000
 #: (``[^1]: ...``) are not link definitions and are skipped by the caller.
 _REF_DEF_RE = re.compile(
     r"^ {0,3}(?:[-*+] |\d{1,9}[.)] )?"
-    r"\[((?:\\[^\n]|[^\[\]\n\\]){1,999})\]:"
+    r"\[(" + _REF_LABEL_CHAR + r"{1,999})\]:"
     r"[ \t]*(?:\n[ \t]*)?"
     r"(<[^<>\n]*>|\S+)"
     r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
@@ -149,16 +165,20 @@ _REF_DEF_RE = re.compile(
 #: ordinary bracketed prose — ``[TODO]``, ``array[0]`` — stays literal text,
 #: as CommonMark renders it.
 _LINK_OR_REF_RE = re.compile(
-    # image form: alt, paren content, ref label — groups 1-3
+    # image form: alt, paren content, ref label — groups 1-3. The label
+    # may wrap across a line break (see ``_REF_LABEL``); it must, or the
+    # wrapped label of a reference image would be re-scanned as a
+    # shortcut link and the image extracted as a link.
     r"!\[(" + _LABEL + r")\]"
-    r"(?:\((" + _PAREN_CONTENT + r")\)|\[((?:\\[^\n]|[^\[\]\n\\])*)\])?"
+    r"(?:\((" + _PAREN_CONTENT + r")\)|\[(" + _REF_LABEL + r")\])?"
     r"|\[(" + _LABEL + r")\]\((" + _PAREN_CONTENT + r")\)"  # inline: 4-5
     # full/collapsed: groups 6-7. The text is link text, so it admits
     # the same balanced pairs / badge image as the inline form
     # (``[![alt](img.png)][label]``); the label itself still may not
-    # contain unescaped brackets (CommonMark link-label rule).
-    r"|\[(" + _LABEL + r")\]\[((?:\\[^\n]|[^\[\]\n\\])*)\]"
-    r"|\[((?:\\[^\n]|[^\[\]\n\\])+)\](?![\[(])"  # shortcut: group 8
+    # contain unescaped brackets (CommonMark link-label rule), but it
+    # may wrap across a line break like any label.
+    r"|\[(" + _LABEL + r")\]\[(" + _REF_LABEL + r")\]"
+    r"|\[(" + _REF_LABEL_CHAR + r"{1,999})\](?![\[(])"  # shortcut: group 8
 )
 
 
@@ -538,8 +558,11 @@ def extract_link_targets(
     reference-style links — full ``[text][label]`` (badge text included),
     collapsed ``[label][]``,
     and shortcut ``[label]`` — resolved through the body's
-    ``[label]: target`` definitions (label matching is case- and
-    whitespace-insensitive; the first definition wins; an unused definition
+    ``[label]: target`` definitions (a label may wrap across a line
+    break, as hard-wrapped documents spell it, in the usage and in the
+    definition alike — but never across a blank line; label matching is
+    case- and whitespace-insensitive, the break folding to one space;
+    the first definition wins; an unused definition
     or an undefined label is literal text, not a link; reference images and
     footnote definitions never count), and raw-HTML anchors
     (``<a href="target">``, any attribute order/quoting, character

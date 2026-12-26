@@ -5,6 +5,30 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.45.6] - 2026-12-26
+
+### Fixed
+
+- **Reference-link labels may wrap across a line break.** A hard-wrapped
+  document wraps long labels mid-bracket (`[foo` / `bar]`), and
+  CommonMark folds the break to one space when matching labels — but
+  extraction excluded newlines from reference labels outright, so a
+  wrapped shortcut or full-reference label, and any usage resolved
+  through a wrapped definition label, extracted nothing at all: no
+  graph edge, no W001 for a dead one, and no orphan coverage (W002)
+  from an `index.md` entry defined that way — while the collapsed
+  form, whose text is link text, already wrapped fine. Labels (usage,
+  definition, and reference-image alike, so a wrapped image label is
+  never re-scanned as a shortcut link) now admit line breaks, capped
+  at CommonMark's 999 characters; a blank line still ends a label, an
+  undefined wrapped label stays literal text, and every character
+  class still excludes its delimiter, so bracket soup stays linear
+  (QA H3 posture). Pinned by seven tests in `tests/test_links_fixes.py`
+  (wrapped shortcut/full/collapsed, wrapped definitions, blank-line
+  and over-long labels rejected, reference images excluded,
+  adversarial-input timing, graph edges + orphan coverage + validator
+  W001/W002).
+
 ## [0.45.5] - 2026-12-25
 
 ### Fixed

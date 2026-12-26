@@ -964,3 +964,92 @@ def test_badge_links_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") in codes
     assert ("W002", "b.md") not in codes
     assert ("W002", "c.md") in codes
+
+
+def test_wrapped_shortcut_reference_label_resolves():
+    # Hard-wrapped documents wrap long labels mid-bracket; CommonMark
+    # folds the line break to one space when matching labels.
+    assert extract_link_targets("[foo\nbar]\n\n[foo bar]: b.md\n") == ["b.md"]
+    assert extract_link_targets("[foo\n  bar]\n\n[foo bar]: b.md\n") == ["b.md"]
+    assert extract_link_targets("[\nfoo\n]\n\n[foo]: b.md\n") == ["b.md"]
+    assert extract_link_targets("[Foo\nBAR]\n\n[foo bar]: b.md\n") == ["b.md"]
+
+
+def test_wrapped_full_and_collapsed_reference_labels_resolve():
+    body = "[text][foo\nbar] and [foo\nbar][]\n\n[foo bar]: b.md\n"
+    assert extract_link_targets(body) == ["b.md"]
+
+
+def test_wrapped_definition_label_resolves():
+    assert extract_link_targets("[foo\nbar]: b.md\n\n[foo bar]\n") == ["b.md"]
+    assert extract_link_targets("[foo\n  bar]: b.md\n\n[foo bar]\n") == ["b.md"]
+    # Usage and definition may wrap differently; both fold to one space.
+    assert extract_link_targets("[foo\nbar]\n\n[foo   bar]: b.md\n") == ["b.md"]
+
+
+def test_blank_line_breaks_a_reference_label():
+    # A blank line ends the paragraph, so it ends the label too — in the
+    # usage and in the definition alike. An undefined wrapped label and
+    # wrapped bracketed prose stay literal text.
+    assert extract_link_targets("[foo\n\nbar]\n\n[foo bar]: b.md\n") == []
+    assert extract_link_targets("[t][foo\n\nbar]\n\n[foo bar]: b.md\n") == []
+    assert extract_link_targets("[foo\n\nbar]: b.md\n\n[foo bar]\n") == []
+    assert extract_link_targets("[foo\n \nbar]\n\n[foo bar]: b.md\n") == []
+    assert extract_link_targets("[foo\nbar] and [TODO\nitem]\n") == []
+    # Labels cap at 999 characters (CommonMark), wrapped or not.
+    long_label = "a" * 1000
+    body = f"[{long_label}]\n\n[{long_label}]: b.md\n"
+    assert extract_link_targets(body) == []
+
+
+def test_wrapped_reference_image_label_stays_an_image():
+    # The wrapped label of a reference image is consumed as the image's
+    # label, never re-scanned as a shortcut link; an escaped marker with
+    # a wrapped label is a link, and a badge whose inner image label
+    # wraps still extracts the outer target.
+    assert extract_link_targets("![alt][foo\nbar]\n\n[foo bar]: i.png\n") == []
+    body = "\\![alt][foo\nbar]\n\n[foo bar]: b.md\n"
+    assert extract_link_targets(body) == ["b.md"]
+    body = "[![alt][foo\nbar]](b.md)\n\n[foo bar]: i.png\n"
+    assert extract_link_targets(body) == ["b.md"]
+    # The plain reference forms are unchanged.
+    body = "[t][tgt] [tgt][] [tgt]\n\n[tgt]: target.md\n"
+    assert extract_link_targets(body) == ["target.md"]
+
+
+def test_wrapped_label_soup_stays_fast():
+    for body in (
+        "[a\n" * 20000,
+        "[foo\nbar] " * 10000 + "\n[foo bar]: b.md\n",
+        "[a\n" + "b\n" * 20000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_wrapped_labels_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The index entry resolves through a wrapped definition label.
+            "index.md": "# I\n\n* [bee entry]\n\n[bee\nentry]: b.md\n",
+            "a.md": _FM + "See [bee\nentry] and [gone\nlink].\n\n"
+            "[bee entry]: b.md\n[gone link]: gone.md\n",
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "gone.md"}]
+    # The wrapped-label index entry reaches b; a and c are reached by
+    # nothing.
+    assert orphans(bundle) == ["a", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") in codes
+    assert ("W002", "b.md") not in codes
+    assert ("W002", "c.md") in codes
