@@ -60,7 +60,9 @@ a badge image (`[![alt](img.png)](target.md)` counts as a link to
 `target.md`, never to the image), while a link inside link text keeps
 the inner target. Reference labels may wrap across a line break
 in hard-wrapped documents (`[foo` / `bar]` matches a `[foo bar]:`
-definition), but never across a blank line.
+definition), but never across a blank line. A definition inside a
+blockquote or list item (`> [guide]: guide.md`) registers document-wide,
+exactly as CommonMark renders it.
 
 To fix them:
 

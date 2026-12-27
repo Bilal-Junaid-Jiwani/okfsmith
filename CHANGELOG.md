@@ -5,6 +5,34 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.45.7] - 2026-12-27
+
+### Fixed
+
+- **Reference definitions inside a blockquote are real definitions.**
+  CommonMark registers a link reference definition document-wide wherever
+  it sits — including inside a blockquote, as in a callout or a quoted
+  README section (`> [guide]: guide.md`) — but extraction only allowed a
+  bare list marker before the label, so every blockquoted definition was
+  invisible: usages resolved through it extracted nothing at all, gaining
+  no graph edge, no W001 for a dead one, and no orphan coverage (W002)
+  from an `index.md` entry defined that way, while a usage inside the
+  quote with its definition outside already worked. Definitions now
+  admit container prefixes — blockquote and list markers nested in either
+  order (`>>`, `> -`, `- >`) — with destination and title continuation
+  lines carrying the quote's own `>` markers. The boundaries stay literal:
+  a destination that only exists inside a blockquote starting on the
+  next line defines nothing, a quoted line after a plain definition is a
+  blockquote rather than its title (usages quoted there still count),
+  footnote and unused definitions are not links, an escaped `\>` starts
+  no blockquote, and the first definition still wins across the quote
+  boundary. Every prefix token consumes its delimiter, so marker soup
+  stays linear (QA H3 posture). Pinned by six tests in
+  `tests/test_links_fixes.py` (blockquoted definitions inside and out,
+  nested containers, continuation lines, literal boundaries,
+  adversarial-input timing, graph edges + orphan coverage + validator
+  W001/W002).
+
 ## [0.45.6] - 2026-12-26
 
 ### Fixed

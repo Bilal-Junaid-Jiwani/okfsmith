@@ -130,9 +130,17 @@ _TITLE_SUFFIX_RE = re.compile(r"""\s+("[^"]*"|'[^']*'|\([^()]*\))\s*$""")
 _MAX_LINK_SCAN_LEN = 1_000_000
 
 #: A CommonMark link reference definition: ``[label]: target "title"`` at the
-#: start of a line (up to three leading spaces, optionally inside a list
-#: item), the destination bare or ``<angle-wrapped>``, an optional title in
-#: quotes or parentheses on the same or the following line. Reference-style
+#: start of a line (up to three leading spaces, optionally inside container
+#: blocks — a blockquote, a list item, or both nested, as in
+#: ``> [label]: target`` or ``> - [label]: target``), the destination bare
+#: or ``<angle-wrapped>``, an optional title in quotes or parentheses on the
+#: same or the following line (a following line inside a blockquote carries
+#: its own ``>`` markers). A definition registers document-wide wherever it
+#: sits, so one quoted in a callout or a blockquoted README section resolves
+#: usages anywhere in the body — but extraction only allowed a bare list
+#: marker before the label, so every blockquoted definition was invisible:
+#: no graph edge, no W001 for a dead one, and no orphan coverage (W002)
+#: from an ``index.md`` entry defined that way. Reference-style
 #: links (``[text][label]``, ``[label][]``, shortcut ``[label]``) are the
 #: other standard Markdown link form — common in READMEs and docs that keep
 #: URLs in a block at the bottom — but extraction only knew inline
@@ -142,13 +150,19 @@ _MAX_LINK_SCAN_LEN = 1_000_000
 #: "scan to a delimiter" class excludes its delimiter, keeping the same
 #: ReDoS posture as ``_LINK_RE`` (QA H3). Footnote definitions
 #: (``[^1]: ...``) are not link definitions and are skipped by the caller.
+# Groups: 1 = container prefix (blockquote/list markers), 2 = label,
+# 3 = blockquote markers on a following-line destination, 4 = destination,
+# 5 = blockquote markers on a following-line title. Groups 3/5 let the
+# caller reject a "definition" whose destination only exists inside a
+# blockquote that starts on the next line (see _reference_definitions).
 _REF_DEF_RE = re.compile(
-    r"^ {0,3}(?:[-*+] |\d{1,9}[.)] )?"
+    r"^ {0,3}((?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t])*) {0,3}"
     r"\[(" + _REF_LABEL_CHAR + r"{1,999})\]:"
-    r"[ \t]*(?:\n[ \t]*)?"
+    r"[ \t]*(?:\n[ \t]*((?:>[ \t]?)*)[ \t]*)?"
     r"(<[^<>\n]*>|\S+)"
     r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
-    r"|[ \t]*\n[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
+    r"|[ \t]*\n[ \t]*((?:>[ \t]?)*)[ \t]*"
+    r"(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
     r"[ \t]*$",
     re.MULTILINE,
 )
@@ -401,13 +415,27 @@ def _reference_definitions(
     definitions: dict[str, str] = {}
     spans: list[tuple[int, int]] = []
     for match in _REF_DEF_RE.finditer(text):
-        label = _normalize_label(match.group(1))
+        label = _normalize_label(match.group(2))
         if not label or label.startswith("^"):
             continue
-        spans.append(match.span())
+        in_blockquote = ">" in match.group(1)
+        if match.group(3) and not in_blockquote:
+            # ``[label]:`` then ``> target.md``: the destination sits in a
+            # blockquote that starts on the next line, so no definition
+            # exists at this level and the label stays literal text.
+            continue
+        span = match.span()
+        if match.group(5) and not in_blockquote:
+            # The definition itself is real, but a ``> "title"`` line after
+            # it is a blockquote, not its title: end the span at the
+            # destination line so usages quoted there still count.
+            newline = text.find("\n", match.end(4))
+            if newline != -1:
+                span = (span[0], newline)
+        spans.append(span)
         if label in definitions:
             continue  # first definition wins (CommonMark)
-        target = match.group(2).strip()
+        target = match.group(4).strip()
         if target.startswith("<") and target.endswith(">") and len(target) >= 2:
             target = target[1:-1].strip()
         if target:
@@ -562,8 +590,11 @@ def extract_link_targets(
     break, as hard-wrapped documents spell it, in the usage and in the
     definition alike — but never across a blank line; label matching is
     case- and whitespace-insensitive, the break folding to one space;
-    the first definition wins; an unused definition
-    or an undefined label is literal text, not a link; reference images and
+    the first definition wins; a definition inside a
+    blockquote or list item (``> [label]: target``) registers
+    document-wide, destination/title continuation lines included; an
+    unused definition or an undefined label is literal text, not a
+    link; reference images and
     footnote definitions never count), and raw-HTML anchors
     (``<a href="target">``, any attribute order/quoting, character
     references decoded; ``<img src>`` and href-less anchors never count)

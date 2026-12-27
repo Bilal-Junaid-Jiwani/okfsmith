@@ -22,7 +22,7 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 
 ## Latest release
 
-**v0.45.6** — reference-link labels that wrap across a line break in hard-wrapped documents now count in the graph and validation. Recent work: badge links and balanced brackets in link text, fresh dashboard screenshots with one consistent logo everywhere, and accent-insensitive search (cafe finds café).
+**v0.45.7** — reference definitions inside a blockquote (`> [guide]: guide.md`, as in a callout or quoted README section) now count in the graph and validation. Recent work: reference-link labels that wrap across a line break, badge links and balanced brackets in link text, and fresh dashboard screenshots with one consistent logo everywhere.
 
 ## Facts that matter
 

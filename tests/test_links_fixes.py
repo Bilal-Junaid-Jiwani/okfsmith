@@ -1053,3 +1053,86 @@ def test_wrapped_labels_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") in codes
     assert ("W002", "b.md") not in codes
     assert ("W002", "c.md") in codes
+
+
+def test_blockquoted_reference_definition_resolves():
+    # A definition registers document-wide wherever it sits (CommonMark),
+    # including inside a blockquote — a callout or a quoted README section.
+    body = "> [guide]: guide.md\n\nSee [the guide][guide], [guide][], [guide].\n"
+    assert extract_link_targets(body) == ["guide.md"]
+    # Usage inside the same blockquote resolves too.
+    assert extract_link_targets("> See [guide].\n>\n> [guide]: guide.md\n") == [
+        "guide.md"
+    ]
+    assert extract_link_targets(">[guide]: guide.md\n\n[guide]\n") == ["guide.md"]
+    assert extract_link_targets("   > [guide]: guide.md\n\n[guide]\n") == ["guide.md"]
+
+
+def test_reference_definition_in_nested_containers_resolves():
+    # Blockquotes and list items nest in either order.
+    for prefix in (">> ", "> > ", "> - ", "- > ", "> 1. "):
+        body = f"{prefix}[guide]: guide.md\n\n[guide]\n"
+        assert extract_link_targets(body) == ["guide.md"], prefix
+
+
+def test_blockquoted_definition_continuation_lines():
+    # Destination and title may sit on the following line, carrying the
+    # blockquote's own markers; angle-wrapped destinations work as usual.
+    assert extract_link_targets("> [x]:\n> target.md\n\n[x]\n") == ["target.md"]
+    assert extract_link_targets('> [x]: target.md\n> "Title"\n\n[x]\n') == ["target.md"]
+    assert extract_link_targets('> [x]: target.md "T"\n\n[x]\n') == ["target.md"]
+    assert extract_link_targets("> [x]: <my doc.md>\n\n[x]\n") == ["my doc.md"]
+
+
+def test_blockquote_boundaries_stay_literal():
+    # A destination that only exists inside a blockquote starting on the
+    # next line defines nothing; the label stays literal text.
+    assert extract_link_targets("[x]:\n> target.md\n\n[x]\n") == []
+    # A quoted line after a plain definition is a blockquote, not its
+    # title, so a usage quoted there still counts.
+    body = '[x]: target.md\n> "[y]"\n\n[y]: y.md\n'
+    assert extract_link_targets(body) == ["y.md"]
+    # Footnotes and unused definitions in a blockquote are not links, an
+    # escaped marker starts no blockquote, and the first definition wins
+    # across the quote boundary.
+    assert extract_link_targets("> [^1]: note\n\n[^1]\n") == []
+    assert extract_link_targets("> [x]: target.md\n\nno usage\n") == []
+    assert extract_link_targets("\\> [x]: target.md\n\n[x]\n") == []
+    body = "> [x]: first.md\n\n[x]: second.md\n\n[x]\n"
+    assert extract_link_targets(body) == ["first.md"]
+
+
+def test_blockquote_marker_soup_stays_fast():
+    for body in (
+        "> " * 20000 + "[x]: y.md\n\n[x]\n",
+        "> [x]: y.md\n" * 10000,
+        ">" * 40000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_blockquoted_definitions_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The index entry resolves through a blockquoted definition.
+            "index.md": "# I\n\n* [bee entry]\n\n> [bee entry]: b.md\n",
+            "a.md": _FM + "See [bee] and [gone].\n\n> [bee]: b.md\n> [gone]: gone.md\n",
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "gone.md"}]
+    # The blockquoted-definition index entry reaches b; a and c do not.
+    assert orphans(bundle) == ["a", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") in codes
+    assert ("W002", "b.md") not in codes
+    assert ("W002", "c.md") in codes
