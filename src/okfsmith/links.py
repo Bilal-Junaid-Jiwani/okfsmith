@@ -24,6 +24,7 @@ import bisect
 import re
 from collections.abc import Callable
 from html import unescape as _html_unescape
+from html.entities import html5 as _HTML5_ENTITIES
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -395,6 +396,76 @@ def mask_code_and_comments(text: str) -> str:
 
 #: Backslash escape of an ASCII punctuation character (CommonMark).
 _ESCAPED_PUNCT_RE = re.compile(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])")
+_ASCII_PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+
+#: A CommonMark entity / numeric character reference: ``&name;`` with a
+#: valid HTML5 name, ``&#123;`` (1-7 digits), or ``&#x1F600;`` (1-6 hex
+#: digits) — the trailing semicolon is required, unlike HTML5 attribute
+#: values, so ``&copy`` and ``&amp.md`` are literal text.
+_ENTITY_REF_RE = re.compile(
+    r"&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));"
+)
+
+
+def _decode_link_destination(raw: str) -> str:
+    """Destination text with backslash escapes and entities resolved.
+
+    CommonMark parses both in a link destination: ``b\\(1\\).md`` and
+    ``b&#40;1&#41;.md`` both name ``b(1).md``, and ``b&amp;c.md`` names
+    ``b&c.md`` — the spelling generators emit for a file whose name
+    contains ``&``. Extraction resolved only the backslash form, so an
+    entity-spelled destination was looked up literally: dead in the
+    graph, a false W001, and no orphan coverage (W002) from an
+    ``index.md`` entry written that way, while a raw-HTML anchor's
+    ``href="b&amp;c.md"`` already decoded. The two forms resolve in one
+    left-to-right pass, so an escaped ampersand stays literal
+    (``\\&amp;c.md`` names ``&amp;c.md``, never ``&c.md``) and a decoded
+    character is never re-scanned (``&amp;amp;`` names ``&amp;``).
+    Unknown names and semicolon-less forms stay literal; an invalid
+    numeric code point (zero, a surrogate, past U+10FFFF) becomes
+    U+FFFD, as CommonMark renders it. Percent-escapes are untouched
+    here — resolution decodes those later, so ``%26amp%3B`` still names
+    a file literally called ``&amp;``. Every step consumes input, so
+    entity soup stays linear (QA H3 posture).
+    """
+    if "\\" not in raw and "&" not in raw:
+        return raw
+    out: list[str] = []
+    pos = 0
+    length = len(raw)
+    while pos < length:
+        char = raw[pos]
+        if char == "\\" and pos + 1 < length and raw[pos + 1] in _ASCII_PUNCT:
+            out.append(raw[pos + 1])
+            pos += 2
+            continue
+        if char == "&":
+            match = _ENTITY_REF_RE.match(raw, pos)
+            if match is not None:
+                decimal, hexadecimal, name = match.groups()
+                if name is not None:
+                    decoded = _HTML5_ENTITIES.get(name + ";")
+                    if decoded is not None:
+                        out.append(decoded)
+                        pos = match.end()
+                        continue
+                else:
+                    codepoint = (
+                        int(decimal) if decimal else int(hexadecimal, 16)
+                    )
+                    if (
+                        codepoint == 0
+                        or codepoint > 0x10FFFF
+                        or 0xD800 <= codepoint <= 0xDFFF
+                    ):
+                        out.append("\ufffd")
+                    else:
+                        out.append(chr(codepoint))
+                    pos = match.end()
+                    continue
+        out.append(char)
+        pos += 1
+    return "".join(out)
 
 
 def _normalize_label(label: str) -> str:
@@ -439,11 +510,13 @@ def _reference_definitions(
         if target.startswith("<") and target.endswith(">") and len(target) >= 2:
             target = target[1:-1].strip()
         if target:
-            # Backslash escapes in a destination name the escaped character
-            # itself (``b\(1\).md`` is the file ``b(1).md``), exactly as in
-            # an inline destination — see :func:`_inline_target`.
-            definitions[label] = _ESCAPED_PUNCT_RE.sub(
-                r"\1", _unmask_escaped(target)
+            # Backslash escapes and entity references in a destination
+            # name the character they spell (``b\(1\).md`` and
+            # ``b&#40;1&#41;.md`` are both the file ``b(1).md``), exactly
+            # as in an inline destination — see
+            # :func:`_decode_link_destination`.
+            definitions[label] = _decode_link_destination(
+                _unmask_escaped(target)
             )
     return definitions, spans
 
@@ -561,11 +634,14 @@ def _inline_target(content: str) -> str:
     content = content.strip()
     if content.startswith("<") and content.endswith(">") and len(content) >= 2:
         content = content[1:-1].strip()
-    # Backslash escapes in a destination name the escaped character itself:
-    # `[t](b\(1\).md)` names `b(1).md`, not a file with literal backslashes
-    # in its name. Only ASCII punctuation escapes resolve (CommonMark), so
-    # a Windows-style `dir\file.md` keeps its backslash.
-    return _ESCAPED_PUNCT_RE.sub(r"\1", _unmask_escaped(content))
+    # Backslash escapes and entity references in a destination name the
+    # character they spell: `[t](b\(1\).md)`, `[t](b&#40;1&#41;.md)`, and
+    # `[t](b&amp;c.md)` name `b(1).md`, `b(1).md`, and `b&c.md`. Only
+    # ASCII punctuation escapes resolve (CommonMark), so a Windows-style
+    # `dir\file.md` keeps its backslash. Decoding runs after the title
+    # strip above, so an entity-spelled quote (`b&#34;c.md`) is filename
+    # text, never a title opener.
+    return _decode_link_destination(_unmask_escaped(content))
 
 
 def extract_link_targets(
@@ -577,7 +653,9 @@ def extract_link_targets(
     validator (which must not define its own link regex). Supports CommonMark
     inline links (bare targets, spaces allowed, QA L4, balanced parentheses
     in the destination — ``b(1).md`` — and backslash-escaped punctuation
-    resolved to the character it names; ``<angle-wrapped>`` targets, which
+    and entity/numeric character references resolved to the character
+    they spell, in inline and reference-definition destinations alike —
+    ``b&amp;c.md`` names ``b&c.md``; ``<angle-wrapped>`` targets, which
     may contain parentheses outright; an optional ``"title"``/``'title'``/
     ``(title)`` suffix, stripped; link text may carry balanced bracket
     pairs and a badge image — ``[![alt](img.png)](target)`` extracts

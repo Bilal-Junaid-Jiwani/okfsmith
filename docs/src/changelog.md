@@ -4,6 +4,33 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.45.8] — 2026-12-28 {#v0-45-8}
+
+### Fixed {#v0-45-8-fixed}
+
+- **Entity references in a link destination name the character they
+  spell.** CommonMark parses entity and numeric character references in
+  a destination, so `[a](b&amp;c.md)` — the spelling generators emit
+  for a file whose name contains `&` — names `b&c.md`, and
+  `b&#40;1&#41;.md` names `b(1).md`. Extraction resolved only
+  backslash escapes, so an entity-spelled destination was looked up
+  literally: dead in the graph, a false W001, and no orphan coverage
+  (W002) from an `index.md` entry written that way, while a raw-HTML
+  anchor's `href="b&amp;c.md"` already decoded. Inline and
+  reference-definition destinations now resolve escapes and entities
+  in one left-to-right pass: an escaped ampersand stays literal
+  (`\&amp;c.md` names `&amp;c.md`), a decoded character is never
+  re-scanned (`&amp;amp;` names `&amp;`), unknown names and
+  semicolon-less forms (`&MadeUpEntity;`, `&amp.md`) stay literal,
+  invalid numeric code points become U+FFFD, percent-escapes still
+  decode only at resolution (`%26amp%3B` names a file literally called
+  `&amp;`), and a decoded `../` is still contained by resolution.
+  Every step consumes input, so entity soup stays linear (QA H3
+  posture). Pinned by five tests in `tests/test_links_fixes.py`
+  (inline and definition destinations, literal boundaries,
+  adversarial-input timing, graph edges + orphan coverage + validator
+  W001/W002).
+
 ## [0.45.7] — 2026-12-27 {#v0-45-7}
 
 ### Fixed {#v0-45-7-fixed}

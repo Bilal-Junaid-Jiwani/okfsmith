@@ -1136,3 +1136,93 @@ def test_blockquoted_definitions_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") in codes
     assert ("W002", "b.md") not in codes
     assert ("W002", "c.md") in codes
+
+
+def test_entity_references_in_inline_destination_decode():
+    # CommonMark parses entity/numeric references in a destination:
+    # `b&amp;c.md` names the file `b&c.md` (the spelling generators emit
+    # for a name containing `&`), exactly as a raw-HTML href already did.
+    assert extract_link_targets("[a](b&amp;c.md)") == ["b&c.md"]
+    assert extract_link_targets('[a](<b&amp;c.md> "t")') == ["b&c.md"]
+    assert extract_link_targets("[a](b&#38;c.md)") == ["b&c.md"]
+    assert extract_link_targets("[a](b&#x26;c.md)") == ["b&c.md"]
+    assert extract_link_targets("[a](f&ouml;&ouml;.md)") == ["föö.md"]
+    # Decoded parentheses/spaces are filename text, not syntax.
+    assert extract_link_targets("[a](b&#40;1&#41;.md)") == ["b(1).md"]
+    assert extract_link_targets("[a](my&#32;doc.md)") == ["my doc.md"]
+    assert extract_link_targets('[a](b&#34;c.md)') == ['b"c.md']
+    # An entity in the title never touches the destination.
+    assert extract_link_targets('[a](b.md "x &amp; y")') == ["b.md"]
+
+
+def test_entity_references_in_reference_definition_decode():
+    assert extract_link_targets("[a][x]\n\n[x]: b&amp;c.md\n") == ["b&c.md"]
+    assert extract_link_targets("[x]: <b&amp;c.md>\n\n[a][x]\n") == ["b&c.md"]
+    assert extract_link_targets("> [x]: b&#38;c.md\n\n[x]\n") == ["b&c.md"]
+
+
+def test_entity_boundaries_stay_literal():
+    # Unknown names and semicolon-less forms are not entities in
+    # CommonMark (unlike HTML5 attribute values).
+    assert extract_link_targets("[a](b&MadeUpEntity;c.md)") == [
+        "b&MadeUpEntity;c.md"
+    ]
+    assert extract_link_targets("[a](b&amp.md)") == ["b&amp.md"]
+    assert extract_link_targets("[a](b&copy.md)") == ["b&copy.md"]
+    # An escaped ampersand is literal: `\&amp;c.md` names `&amp;c.md`,
+    # and a decoded character is never re-scanned.
+    assert extract_link_targets(r"[a](\&amp;c.md)") == ["&amp;c.md"]
+    assert extract_link_targets("[a](&amp;amp;.md)") == ["&amp;.md"]
+    # Percent-escapes decode later, at resolution: `%26amp%3B` still
+    # names a file literally called `&amp;`.
+    assert extract_link_targets("[a](b%26amp%3Bc.md)") == ["b%26amp%3Bc.md"]
+    # Invalid numeric code points become U+FFFD, as rendered.
+    assert extract_link_targets("[a](&#0;.md)") == ["\ufffd.md"]
+    assert extract_link_targets("[a](&#xD800;.md)") == ["\ufffd.md"]
+    assert extract_link_targets("[a](&#9999999;.md)") == ["\ufffd.md"]
+    # Entities inside code spans are literal text, and the link with
+    # them is not a link at all.
+    assert extract_link_targets("`[a](b&amp;c.md)`") == []
+    # A decoded traversal is still contained at resolution time.
+    assert extract_link_targets("[a](&#46;&#46;/evil.md)") == ["../evil.md"]
+
+
+def test_entity_soup_stays_fast():
+    for body in (
+        "[a](" + "&amp;" * 10000 + ".md)",
+        "[a](" + "&" * 20000 + ".md)",
+        "[a](" + "&#x" * 10000 + ".md)",
+        "&amp;" * 20000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_entity_destinations_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The index entry names `b&c.md` the entity way.
+            "index.md": "# I\n\n* [bee](b&amp;c.md)\n",
+            "a.md": _FM + "See [bee](b&amp;c.md), [gone](gone&amp;x.md), "
+            "and [esc](&#46;&#46;/evil.md).\n",
+            "b&c.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b&c"}]
+    assert graph["dead_links"] == [
+        {"source": "a", "target": "gone&x.md"},
+        {"source": "a", "target": "../evil.md"},
+    ]
+    # The entity-spelled index entry reaches b&c; a and c do not.
+    assert orphans(bundle) == ["a", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") in codes
+    assert ("W002", "b&c.md") not in codes
+    assert ("W002", "c.md") in codes
