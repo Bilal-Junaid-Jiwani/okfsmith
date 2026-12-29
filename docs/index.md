@@ -22,7 +22,7 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 
 ## Latest release
 
-**v0.45.8** — entity references in a link destination (`[a](b&amp;c.md)`) now resolve to the file they name (`b&c.md`) in the graph and validation. Recent work: reference definitions inside a blockquote, reference-link labels that wrap across a line break, and badge links and balanced brackets in link text.
+**v0.45.9** — a quoted link title may contain `)` (`[t](b.md "title ) paren")` names `b.md`) in the graph and validation, and the docs builder renders multi-backtick code spans as one span, so documented link examples stay code instead of becoming live links. Recent work: entity references in link destinations, reference definitions inside a blockquote, and reference-link labels that wrap across a line break.
 
 ## Facts that matter
 

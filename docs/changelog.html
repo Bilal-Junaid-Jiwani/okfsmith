@@ -99,6 +99,11 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-45-9">[0.45.9] — 2026-12-29</a>
+<ul class="toc-sub">
+<li><a href="#v0-45-9-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-45-8">[0.45.8] — 2026-12-28</a>
 <ul class="toc-sub">
 <li><a href="#v0-45-8-fixed">Fixed</a></li>
@@ -688,7 +693,15 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-45-8">[0.45.8] — 2026-12-28</h2>
+        <h2 id="v0-45-9">[0.45.9] — 2026-12-29</h2>
+<h3 id="v0-45-9-fixed">Fixed</h3>
+<ul>
+<li><strong>A quoted link title may contain <code>)</code>.</strong> <code>[t](b.md "title ) paren")</code> is valid CommonMark — and reference definitions already accepted it — but the inline scan closed the link at the title's <code>)</code>, extracting the truncated target <code>b.md "title</code>: a phantom dead link (false W001), no graph edge, and no orphan coverage (W002) from an <code>index.md</code> entry titled that way, while the angle-wrapped form already worked. The bare destination scan now consumes a quoted title as one unit (the separator before it may wrap to the next line, never across a blank one); a quote that does not open a title — an apostrophe in <code>it's.md</code>, an unclosed quote — falls through to the plain destination run and extracts exactly as before. Every character class still excludes its delimiter, so quote soup stays linear (QA H3 posture). Pinned by four tests in <code>tests/test_links_fixes.py</code> (both quote forms, spaced and paren-carrying destinations, wrapped separator, literal boundaries, adversarial-input timing, graph edges + orphan coverage + validator W001/W002).
+</li>
+<li><strong>The docs site no longer links to a 404 <code>missing.md</code>.</strong> The changelog page documents link syntax with a double-backtick code span (<code>`[x](missing.md)`</code>), but the site builder's inline renderer only knew single-backtick spans: it paired the first two backticks of the double run and left the example outside any code span, where the link pass turned it into a real anchor to a page that does not exist. The builder now follows CommonMark — code spans open and close with same-length backtick runs, an unmatched run is literal text — so the example renders as code, as written. Pinned by two tests in <code>tests/test_docs_build.py</code> (multi-backtick spans, no <code>missing.md</code> anchor in the generated changelog).
+</li>
+</ul>
+<h2 id="v0-45-8">[0.45.8] — 2026-12-28</h2>
 <h3 id="v0-45-8-fixed">Fixed</h3>
 <ul>
 <li><strong>Entity references in a link destination name the character they spell.</strong> CommonMark parses entity and numeric character references in a destination, so <code>[a](b&amp;amp;c.md)</code> — the spelling generators emit for a file whose name contains <code>&amp;</code> — names <code>b&amp;c.md</code>, and <code>b&amp;#40;1&amp;#41;.md</code> names <code>b(1).md</code>. Extraction resolved only backslash escapes, so an entity-spelled destination was looked up literally: dead in the graph, a false W001, and no orphan coverage (W002) from an <code>index.md</code> entry written that way, while a raw-HTML anchor's <code>href="b&amp;amp;c.md"</code> already decoded. Inline and reference-definition destinations now resolve escapes and entities in one left-to-right pass: an escaped ampersand stays literal (<code>\&amp;amp;c.md</code> names <code>&amp;amp;c.md</code>), a decoded character is never re-scanned (<code>&amp;amp;amp;</code> names <code>&amp;amp;</code>), unknown names and semicolon-less forms (<code>&amp;MadeUpEntity;</code>, <code>&amp;amp.md</code>) stay literal, invalid numeric code points become U+FFFD, percent-escapes still decode only at resolution (<code>%26amp%3B</code> names a file literally called <code>&amp;amp;</code>), and a decoded <code>../</code> is still contained by resolution. Every step consumes input, so entity soup stays linear (QA H3 posture). Pinned by five tests in <code>tests/test_links_fixes.py</code> (inline and definition destinations, literal boundaries, adversarial-input timing, graph edges + orphan coverage + validator W001/W002).
@@ -757,7 +770,7 @@
 <h2 id="v0-43-1">[0.43.1] — 2026-12-19</h2>
 <h3 id="v0-43-1-fixed">Fixed</h3>
 <ul>
-<li><strong>Link-shaped text in code and HTML comments is no longer a link.</strong> The shared link extractor scanned the raw body, so a bundle documenting Markdown syntax — an inline `<code> </code><a href="missing.md">x</a><code> </code><code> example, a fenced code block showing link syntax, a commented-out draft entry — gained phantom graph edges and dead links, and a commented-out or fenced </code>index.md<code> entry conferred orphan coverage (W002) for a concept no reader can reach. The validator pre-stripped code with crude local regexes that knew neither tilde fences, longer fences, multi-backtick spans, nor comments, so </code>validate<code> and </code>graph<code> also disagreed. Extraction now masks fenced code (backtick/tilde, same-character closing run, blockquote fences), inline code spans (exact-length closing run in the same paragraph; an unmatched backtick stays literal), and HTML comments before scanning — reference definitions inside code/comments define nothing, and a comment opener inside a code span starts no comment. The validator's code-stripping delegates to the same shared masking, so graph, orphans, W001, and W002 agree. Pinned by six tests in </code>tests/test_links_fixes.py` (fenced/tilde/longer/blockquote/unclosed fences, inline and multi-backtick spans plus unmatched backtick, comments, definitions in code/comments, graph edges + orphans, validator W001/W002).
+<li><strong>Link-shaped text in code and HTML comments is no longer a link.</strong> The shared link extractor scanned the raw body, so a bundle documenting Markdown syntax — an inline <code>`[x](missing.md)`</code> example, a fenced code block showing link syntax, a commented-out draft entry — gained phantom graph edges and dead links, and a commented-out or fenced <code>index.md</code> entry conferred orphan coverage (W002) for a concept no reader can reach. The validator pre-stripped code with crude local regexes that knew neither tilde fences, longer fences, multi-backtick spans, nor comments, so <code>validate</code> and <code>graph</code> also disagreed. Extraction now masks fenced code (backtick/tilde, same-character closing run, blockquote fences), inline code spans (exact-length closing run in the same paragraph; an unmatched backtick stays literal), and HTML comments before scanning — reference definitions inside code/comments define nothing, and a comment opener inside a code span starts no comment. The validator's code-stripping delegates to the same shared masking, so graph, orphans, W001, and W002 agree. Pinned by six tests in <code>tests/test_links_fixes.py</code> (fenced/tilde/longer/blockquote/unclosed fences, inline and multi-backtick spans plus unmatched backtick, comments, definitions in code/comments, graph edges + orphans, validator W001/W002).
 </li>
 </ul>
 <h2 id="v0-43-0">[0.43.0] — 2026-12-18</h2>
@@ -769,7 +782,7 @@
 <h2 id="v0-42-1">[0.42.1] — 2026-12-17</h2>
 <h3 id="v0-42-1-fixed">Fixed</h3>
 <ul>
-<li><strong>Commented-out Markdown was ingested as real content.</strong> The sectioner and the table extractor tracked fenced code blocks but had no HTML comment state, so a draft section commented out with <code>&lt;!--</code> … <code>--&gt;</code> (common in READMEs and docs) still split into its own section — and a draft concept under <code>--no-llm</code> ingest — a commented-out pipe table was extracted and attached as data, and a license comment before the first heading became a preamble section titled after the comment itself. Both now track comment state alongside fences: ATX and setext headings inside a comment never split, commented tables are skipped, and a comment-only preamble is dropped like a blank one (real preamble text after a comment takes the title from the text). Markers inside a fenced block stay inert code, an opener inside an inline code span (`<code> </code>&lt;!--<code> </code><code>) is literal text, and a heading that itself opens a comment still comments out the lines that follow. Pinned by three tests in </code>tests/test_parsers.py<code> (commented ATX/setext headings, fence/code-span markers inert, comment-only preamble) and one in </code>tests/test_parsers_office_fixes.py` (commented table skipped, real table after it kept).
+<li><strong>Commented-out Markdown was ingested as real content.</strong> The sectioner and the table extractor tracked fenced code blocks but had no HTML comment state, so a draft section commented out with <code>&lt;!--</code> … <code>--&gt;</code> (common in READMEs and docs) still split into its own section — and a draft concept under <code>--no-llm</code> ingest — a commented-out pipe table was extracted and attached as data, and a license comment before the first heading became a preamble section titled after the comment itself. Both now track comment state alongside fences: ATX and setext headings inside a comment never split, commented tables are skipped, and a comment-only preamble is dropped like a blank one (real preamble text after a comment takes the title from the text). Markers inside a fenced block stay inert code, an opener inside an inline code span (<code>`&lt;!--`</code>) is literal text, and a heading that itself opens a comment still comments out the lines that follow. Pinned by three tests in <code>tests/test_parsers.py</code> (commented ATX/setext headings, fence/code-span markers inert, comment-only preamble) and one in <code>tests/test_parsers_office_fixes.py</code> (commented table skipped, real table after it kept).
 </li>
 </ul>
 <h2 id="v0-42-0">[0.42.0] — 2026-12-16</h2>
@@ -799,7 +812,7 @@
 <h2 id="v0-41-17">[0.41.17] — 2026-12-12</h2>
 <h3 id="v0-41-17-fixed">Fixed</h3>
 <ul>
-<li><strong>A fenced code block could end early during ingest sectioning, splitting a section at a <code>#</code> line that was still code — and swallowing the next real heading.</strong> The sectioner toggled its in-fence flag on <em>any</em> fence-looking line, ignoring the fence character and run length. So the standard way to document Markdown itself — a ```<code> </code>``<code> </code>``<code> fence wrapping a </code>``<code> </code>`<code> </code>``<code> example — closed at the inner </code>``<code> </code>`<code> </code>``<code>, and a </code># comment<code> inside the example became a section of its own; a </code>~~~` line inside a
+<li><strong>A fenced code block could end early during ingest sectioning, splitting a section at a <code>#</code> line that was still code — and swallowing the next real heading.</strong> The sectioner toggled its in-fence flag on <em>any</em> fence-looking line, ignoring the fence character and run length. So the standard way to document Markdown itself — a <code> </code> <code>fence wrapping a</code> <code>```` example — closed at the inner ````</code> ````, and a <code># comment</code> inside the example became a section of its own; a <code>~~~</code> line inside a
 </li>
 </ul>
 <pre class="codeblock" data-lang="` ``` ```` block (or a would-be closer carrying an info string,"><code>
@@ -1627,6 +1640,11 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-45-9">[0.45.9] — 2026-12-29</a>
+<ul class="toc-sub">
+<li><a href="#v0-45-9-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-45-8">[0.45.8] — 2026-12-28</a>
 <ul class="toc-sub">
 <li><a href="#v0-45-8-fixed">Fixed</a></li>

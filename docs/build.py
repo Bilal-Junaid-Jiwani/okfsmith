@@ -227,7 +227,7 @@ PREV["validation"] = "ingesting"  # only asymmetric edge of the chain
 # Markdown-subset parser
 # ---------------------------------------------------------------------------
 
-_CODE_RE = re.compile(r"`([^`\n]+?)`")
+_BACKTICK_RUN_RE = re.compile(r"`+")
 _IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _BOLD_RE = re.compile(r"\*\*([^*]+?)\*\*")
@@ -271,17 +271,64 @@ def slugify(text):
     return re.sub(r"\s+", "-", text.strip()).strip("-") or "section"
 
 
+def _stash_code_spans(s, parts):
+    """Replace code spans in escaped text *s* with placeholders.
+
+    CommonMark code spans open and close with backtick runs of the *same*
+    length, which is how a span documents backticks themselves: a
+    double-backtick span around a single-backtick link example is one span
+    whose content is the literal link syntax. The old single-backtick
+    regex paired the first two backticks of the double run, leaving the
+    example link outside any code span for the link pass to turn into a
+    real anchor -- the live changelog page linked to a 404 ``missing.md``.
+    A run with no same-length partner is literal text. Content follows
+    CommonMark: line endings become spaces, and one leading/trailing
+    space is stripped when both are present and the content is not all
+    spaces.
+    """
+    out = []
+    pos = 0
+    while True:
+        opener = _BACKTICK_RUN_RE.search(s, pos)
+        if opener is None:
+            out.append(s[pos:])
+            break
+        run = opener.group(0)
+        closer = None
+        scan = opener.end()
+        while True:
+            cand = _BACKTICK_RUN_RE.search(s, scan)
+            if cand is None:
+                break
+            if cand.group(0) == run:
+                closer = cand
+                break
+            scan = cand.end()
+        if closer is None:
+            out.append(s[pos:opener.end()])
+            pos = opener.end()
+            continue
+        content = s[opener.end():closer.start()].replace("\n", " ")
+        if (
+            len(content) >= 2
+            and content.startswith(" ")
+            and content.endswith(" ")
+            and content.strip(" ")
+        ):
+            content = content[1:-1]
+        # *content* is already escaped (the whole text was esc()'d first),
+        # so it must NOT be escaped a second time.
+        parts.append("<code>%s</code>" % content)
+        out.append(s[pos:opener.start()])
+        out.append("\x00%d\x00" % (len(parts) - 1))
+        pos = closer.end()
+    return "".join(out)
+
+
 def inline(text):
     """Inline Markdown: `code`, **bold**, *italic*, [links](...)."""
     parts = []
-
-    def stash_code(m):
-        # m.group(1) is already escaped (the whole text was esc()'d above),
-        # so it must NOT be escaped a second time.
-        parts.append("<code>%s</code>" % m.group(1))
-        return "\x00%d\x00" % (len(parts) - 1)
-
-    s = _CODE_RE.sub(stash_code, esc(text))
+    s = _stash_code_spans(esc(text), parts)
     s = _IMG_RE.sub(
         lambda m: '<img src="%s" alt="%s" loading="lazy">'
         % (htmlmod.escape(m.group(2), quote=True), htmlmod.escape(m.group(1), quote=True)),

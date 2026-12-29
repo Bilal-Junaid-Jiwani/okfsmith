@@ -4,6 +4,38 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.45.9] — 2026-12-29 {#v0-45-9}
+
+### Fixed {#v0-45-9-fixed}
+
+- **A quoted link title may contain `)`.** `[t](b.md "title ) paren")` is
+  valid CommonMark — and reference definitions already accepted it — but
+  the inline scan closed the link at the title's `)`, extracting the
+  truncated target `b.md "title`: a phantom dead link (false W001), no
+  graph edge, and no orphan coverage (W002) from an `index.md` entry
+  titled that way, while the angle-wrapped form already worked. The bare
+  destination scan now consumes a quoted title as one unit (the separator
+  before it may wrap to the next line, never across a blank one); a quote
+  that does not open a title — an apostrophe in `it's.md`, an unclosed
+  quote — falls through to the plain destination run and extracts exactly
+  as before. Every character class still excludes its delimiter, so quote
+  soup stays linear (QA H3 posture). Pinned by four tests in
+  `tests/test_links_fixes.py` (both quote forms, spaced and
+  paren-carrying destinations, wrapped separator, literal boundaries,
+  adversarial-input timing, graph edges + orphan coverage + validator
+  W001/W002).
+- **The docs site no longer links to a 404 `missing.md`.** The changelog
+  page documents link syntax with a double-backtick code span
+  (`` `[x](missing.md)` ``), but the site builder's inline renderer only
+  knew single-backtick spans: it paired the first two backticks of the
+  double run and left the example outside any code span, where the link
+  pass turned it into a real anchor to a page that does not exist. The
+  builder now follows CommonMark — code spans open and close with
+  same-length backtick runs, an unmatched run is literal text — so the
+  example renders as code, as written. Pinned by two tests in
+  `tests/test_docs_build.py` (multi-backtick spans, no `missing.md`
+  anchor in the generated changelog).
+
 ## [0.45.8] — 2026-12-28 {#v0-45-8}
 
 ### Fixed {#v0-45-8-fixed}

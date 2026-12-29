@@ -1226,3 +1226,77 @@ def test_entity_destinations_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") in codes
     assert ("W002", "b&c.md") not in codes
     assert ("W002", "c.md") in codes
+
+
+# ---------------------------------------------------------------------------
+# Quoted titles containing ")" (0.45.9)
+# ---------------------------------------------------------------------------
+
+
+def test_quoted_title_may_contain_closing_paren():
+    # A quoted title may itself contain ")" -- valid CommonMark, and
+    # reference definitions already accepted it -- but the bare-paren
+    # scan closed the link at the title's ")", extracting the truncated
+    # target 'b.md "title': a phantom dead link, no graph edge, and no
+    # orphan coverage from an index entry titled that way.
+    assert extract_link_targets('[t](b.md "title ) paren")') == ["b.md"]
+    assert extract_link_targets("[t](b.md 'title ) paren')") == ["b.md"]
+    assert extract_link_targets('[t](my doc.md "title )")') == ["my doc.md"]
+    assert extract_link_targets('[t](b(1).md "title )")') == ["b(1).md"]
+    # The separator before the title may wrap to the next line (never
+    # across a blank line, which ends the paragraph).
+    assert extract_link_targets('[t](b.md\n"title )")') == ["b.md"]
+    assert extract_link_targets('[t](b.md\n\n"title")') == []
+    # Prose after the link is not swallowed; a following link still counts.
+    assert extract_link_targets('[t](b.md "a)b") [u](c.md)') == ["b.md", "c.md"]
+    # An image titled that way stays an image.
+    assert extract_link_targets('![i](img.png "title )") [t](b.md)') == ["b.md"]
+
+
+def test_quote_that_is_not_a_title_stays_in_destination():
+    # A quote that does not open a title -- an apostrophe inside a
+    # destination, an unclosed quote -- extracts exactly as before.
+    assert extract_link_targets("[t](it's.md) and 'x' [u](c.md)") == [
+        "it's.md",
+        "c.md",
+    ]
+    assert extract_link_targets('[t](b.md "unclosed)') == ['b.md "unclosed']
+    assert extract_link_targets("[t](foo_(bar))") == ["foo_(bar)"]
+    assert extract_link_targets("[t](my doc (1).md)") == ["my doc (1).md"]
+
+
+def test_quoted_title_soup_stays_fast():
+    for body in (
+        '[t](b.md "title )") ' * 5000,
+        '[a](b.md "' * 5000,
+        "[a](b.md '" * 5000,
+        '[a](b.md "' + "x" * 50000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_quoted_title_paren_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The index entry's title contains ")"; the concept it names
+            # must be reached, not orphaned behind a truncated target.
+            "index.md": '# I\n\n* [B](b.md "The B) entry")\n',
+            "a.md": _FM + 'See [B](b.md "see )") and [gone](gone.md "x )").\n',
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "gone.md"}]
+    assert orphans(bundle) == ["a", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") in codes
+    assert ("W002", "b.md") not in codes
+    assert ("W002", "c.md") in codes

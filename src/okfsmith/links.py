@@ -65,7 +65,20 @@ from okfsmith.core.spec import RESERVED_FILES
 _PAREN_CONTENT = (
     r"(?:\s*<[^<>\n]*>"  # angle-wrapped destination: parens are literal inside
     r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*"
-    r"|(?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)"  # bare: balanced parens
+    # Bare: balanced parens, plus a quoted title as one unit. A title may
+    # itself contain ``)`` (``[t](b.md "title ) paren")`` is valid
+    # CommonMark, and reference definitions already accepted it), but the
+    # balanced-paren scan closed the link at the title's ``)``, extracting
+    # the truncated target ``b.md "title`` — a phantom dead link, no graph
+    # edge, and no orphan coverage from an ``index.md`` entry titled that
+    # way. The title alternative is tried first at the whitespace before
+    # its quote (the separator may wrap to the next line, never across a
+    # blank one); a quote that is not a title opener — an apostrophe in
+    # ``it's.md``, an unclosed quote — falls through to the plain run, so
+    # those destinations extract exactly as before. Every class still
+    # excludes its delimiter, so quote soup stays linear (QA H3 posture).
+    r"|(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:\"[^\"\n]*\"|'[^'\n]*')"
+    r"|[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)"
 )
 
 #: Link *text* (and image alt text): CommonMark allows balanced bracket

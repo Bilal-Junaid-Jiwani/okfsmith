@@ -130,3 +130,45 @@ def test_docs_search_index_is_valid_json():
     assert isinstance(data, list) and data, "search index is empty"
     for entry in data:
         assert "url" in entry and "title" in entry, f"search entry missing url/title: {entry!r}"
+
+
+def _load_docs_builder():
+    """Import docs/build.py as a module (it is a script, not a package)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "okfsmith_docs_build", DOCS_DIR / "build.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_docs_inline_multi_backtick_code_span_is_one_span():
+    """A double-backtick span documents single backticks inside it.
+
+    Regression (0.45.9): the builder's single-backtick regex paired the
+    first two backticks of `` `` `[x](missing.md)` `` ``, leaving the
+    example link outside any code span for the link pass to turn into a
+    real anchor -- the live changelog page linked to a 404 ``missing.md``.
+    Code spans open/close with same-length backtick runs (CommonMark).
+    """
+    inline = _load_docs_builder().inline
+    assert (
+        inline("an inline `` `[x](missing.md)` `` example")
+        == "an inline <code>`[x](missing.md)`</code> example"
+    )
+    assert inline("`` `<!--` `` literal") == "<code>`&lt;!--`</code> literal"
+    assert inline("```` ``` ```` fence") == "<code>```</code> fence"
+    # Ordinary spans, unmatched runs, and real links are unchanged.
+    assert inline("a `code` span") == "a <code>code</code> span"
+    assert inline("unmatched ` tick") == "unmatched ` tick"
+    assert inline("[x](y.html)") == '<a href="y.html">x</a>'
+
+
+def test_docs_changelog_has_no_missing_md_anchor():
+    """The example link in the 0.43.1 entry must not be a live anchor."""
+    page = (DOCS_DIR / "changelog.html").read_text(encoding="utf-8")
+    assert '<a href="missing.md">' not in page
+    assert "<code>`[x](missing.md)`</code>" in page
