@@ -62,23 +62,50 @@ from okfsmith.core.spec import RESERVED_FILES
 #: still excludes its delimiter, so the scan stays linear on paren soup:
 #: a ``(`` can only be consumed by the balanced-pair alternative, never by
 #: the plain run, so there is no ambiguous partitioning to backtrack over.
+#: Whitespace between an inline link's components: spaces/tabs and up to
+#: one line ending (CommonMark) — a hard-wrapped or formatter-wrapped link
+#: (``[t](\n  b.md\n)``, ``[t](b.md\n  "title")``) is one link, but a blank
+#: line ends the paragraph, so no component may be separated by one. The
+#: angle form used to allow ``\s*`` (blank lines included) while the bare
+#: form allowed no line ending around the destination at all, so every
+#: wrapped bare link was invisible: no graph edge, no W001, and no orphan
+#: coverage (W002) from a wrapped ``index.md`` entry.
+_SEP = r"(?:[ \t]+|[ \t]*\n[ \t]*)"
+_WS_OPT = r"[ \t]*(?:\n[ \t]*)?"
+
+#: A CommonMark link title in any of its three forms. A title may span
+#: lines (never a blank one) and may contain its own delimiter
+#: backslash-escaped (``"title \"x\""``, ``'it\'s'``, ``(title \) end)``) —
+#: extraction knew neither, so a wrapped title made the whole link vanish
+#: and an escaped quote truncated it, extracting the phantom target
+#: ``b.md "title "x" end"``. Each form's character class excludes its
+#: delimiter and the backslash, and an escape consumes both characters,
+#: so title soup stays linear (QA H3 posture).
+_TITLE = (
+    r"(?:\"(?:\\[^\n]|[^\"\\\n]|\n(?![ \t]*\n))*\""
+    r"|'(?:\\[^\n]|[^'\\\n]|\n(?![ \t]*\n))*'"
+    r"|\((?:\\[^\n]|[^()\\\n]|\n(?![ \t]*\n))*\))"
+)
+
 _PAREN_CONTENT = (
-    r"(?:\s*<[^<>\n]*>"  # angle-wrapped destination: parens are literal inside
-    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*"
-    # Bare: balanced parens, plus a quoted title as one unit. A title may
-    # itself contain ``)`` (``[t](b.md "title ) paren")`` is valid
-    # CommonMark, and reference definitions already accepted it), but the
-    # balanced-paren scan closed the link at the title's ``)``, extracting
-    # the truncated target ``b.md "title`` — a phantom dead link, no graph
-    # edge, and no orphan coverage from an ``index.md`` entry titled that
-    # way. The title alternative is tried first at the whitespace before
-    # its quote (the separator may wrap to the next line, never across a
-    # blank one); a quote that is not a title opener — an apostrophe in
-    # ``it's.md``, an unclosed quote — falls through to the plain run, so
-    # those destinations extract exactly as before. Every class still
-    # excludes its delimiter, so quote soup stays linear (QA H3 posture).
-    r"|(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:\"[^\"\n]*\"|'[^'\n]*')"
-    r"|[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)"
+    # Angle-wrapped destination: parens are literal inside; whitespace
+    # (up to one line ending) may surround it and precede its title.
+    r"(?:" + _WS_OPT + r"<[^<>\n]*>(?:" + _SEP + _TITLE + r")?" + _WS_OPT
+    # Bare: balanced parens, plus a title as one unit. A title may itself
+    # contain ``)`` (``[t](b.md "title ) paren")`` is valid CommonMark),
+    # span lines, or carry an escaped delimiter (see ``_TITLE``), so the
+    # title alternative is tried first at the whitespace before it (the
+    # separator may wrap to the next line, never across a blank one); a
+    # quote that is not a title opener — an apostrophe in ``it's.md``, an
+    # unclosed quote — falls through to the plain run, so those
+    # destinations extract exactly as before. Whitespace with up to one
+    # line ending may also precede the destination and follow the
+    # destination/title, but a line ending inside the destination itself
+    # (``[t](b.md\nc.md)``) is not a link. Every class still excludes its
+    # delimiter, so quote soup stays linear (QA H3 posture).
+    + r"|" + _WS_OPT + r"(?:(?:" + _SEP + _TITLE + r")"
+    + r"|[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*"
+    + r"(?:[ \t]*\n[ \t]*)?)"
 )
 
 #: Link *text* (and image alt text): CommonMark allows balanced bracket
@@ -136,7 +163,7 @@ _EXTERNAL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 #: (QA M12). The parenthesized form needs the whitespace before it, so a
 #: destination that merely ends in a balanced pair (``b(1).md``,
 #: ``foo_(bar)``) keeps its parentheses.
-_TITLE_SUFFIX_RE = re.compile(r"""\s+("[^"]*"|'[^']*'|\([^()]*\))\s*$""")
+_TITLE_SUFFIX_RE = re.compile(_SEP + "(" + _TITLE + ")" + _WS_OPT + r"$")
 
 #: Maximum body length scanned for links. A hard cap (QA H3) so multi-megabyte
 #: bodies cannot be used for CPU-exhaustion DoS; links past the cap are not
@@ -174,9 +201,11 @@ _REF_DEF_RE = re.compile(
     r"\[(" + _REF_LABEL_CHAR + r"{1,999})\]:"
     r"[ \t]*(?:\n[ \t]*((?:>[ \t]?)*)[ \t]*)?"
     r"(<[^<>\n]*>|\S+)"
-    r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
-    r"|[ \t]*\n[ \t]*((?:>[ \t]?)*)[ \t]*"
-    r"(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?"
+    # The title follows the same grammar as an inline title (``_TITLE``):
+    # it may span lines (never a blank one) and carry its delimiter
+    # backslash-escaped, on the destination's line or the following one.
+    r"(?:[ \t]+" + _TITLE
+    + r"|[ \t]*\n[ \t]*((?:>[ \t]?)*)[ \t]*" + _TITLE + r")?"
     r"[ \t]*$",
     re.MULTILINE,
 )
@@ -657,10 +686,17 @@ def _inline_target(content: str) -> str:
     return _decode_link_destination(_unmask_escaped(content))
 
 
-def extract_link_targets(
+def extract_link_targets_with_offsets(
     body: str, definitions: dict[str, str] | None = None
-) -> list[str]:
-    """Return raw link targets from markdown *body*, in order, de-duplicated.
+) -> list[tuple[int, str]]:
+    """Return ``(offset, raw target)`` for every link in markdown *body*.
+
+    Document order, one entry per occurrence (a target linked twice
+    appears twice, at each offset) — the validator's index-coverage scan
+    needs the offsets to tell a list entry (``* [Title](path)``, however
+    the link wraps onto following lines) from a prose mention of the
+    same target earlier in the file. :func:`extract_link_targets` is
+    the de-duplicated, targets-only form.
 
     This is the single shared link-extraction implementation, also used by the
     validator (which must not define its own link regex). Supports CommonMark
@@ -670,7 +706,11 @@ def extract_link_targets(
     they spell, in inline and reference-definition destinations alike —
     ``b&amp;c.md`` names ``b&c.md``; ``<angle-wrapped>`` targets, which
     may contain parentheses outright; an optional ``"title"``/``'title'``/
-    ``(title)`` suffix, stripped; link text may carry balanced bracket
+    ``(title)`` suffix, stripped — whitespace with up to one line ending
+    may surround the destination and title (a formatter-wrapped link),
+    and a title may itself span lines or carry its delimiter
+    backslash-escaped, never across a blank line; link text may carry
+    balanced bracket
     pairs and a badge image — ``[![alt](img.png)](target)`` extracts
     ``target``, never the image — while a link inside link text keeps
     CommonMark's inner precedence) and
@@ -697,11 +737,9 @@ def extract_link_targets(
     an escaped image marker (``\\![alt](target)``) is a link, and an escaped
     ``\\]`` inside a label does not terminate it.
     *definitions*
-    supplies labels defined outside *body* — the validator passes an
-    ``index.md`` body's definitions when scanning it line by line for list
-    entries — and definitions found in *body* itself fill in any label it
-    does not already carry. Bodies longer than 1 MiB are truncated before
-    scanning (DoS guard, QA H3).
+    supplies labels defined outside *body*, and definitions found in
+    *body* itself fill in any label it does not already carry. Bodies
+    longer than 1 MiB are truncated before scanning (DoS guard, QA H3).
     """
     text = _mask_escaped_punctuation(
         mask_code_and_comments((body or "")[:_MAX_LINK_SCAN_LEN])
@@ -777,10 +815,10 @@ def extract_link_targets(
             for offset, target in _html_link_targets(text)
             if not in_definition(offset)
         )
-        return _ordered_unique(found)
+        return sorted(found, key=lambda pair: pair[0])
 
     found.extend(_html_link_targets(text))
-    return _ordered_unique(found)
+    return sorted(found, key=lambda pair: pair[0])
 
 
 def _ordered_unique(found: list[tuple[int, str]]) -> list[str]:
@@ -792,6 +830,19 @@ def _ordered_unique(found: list[tuple[int, str]]) -> list[str]:
             seen_set.add(target)
             seen.append(target)
     return seen
+
+
+def extract_link_targets(
+    body: str, definitions: dict[str, str] | None = None
+) -> list[str]:
+    """Return raw link targets from markdown *body*, in order, de-duplicated.
+
+    See :func:`extract_link_targets_with_offsets` for the full grammar;
+    this is its targets-only form.
+    """
+    return _ordered_unique(
+        extract_link_targets_with_offsets(body, definitions)
+    )
 
 
 def _strip_fragment_query(target: str) -> str:

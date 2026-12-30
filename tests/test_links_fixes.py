@@ -1300,3 +1300,104 @@ def test_quoted_title_paren_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") in codes
     assert ("W002", "b.md") not in codes
     assert ("W002", "c.md") in codes
+
+
+# ---------------------------------------------------------------------------
+# Wrapped inline links and multi-line / escaped-delimiter titles (0.45.10)
+# ---------------------------------------------------------------------------
+
+
+def test_inline_link_components_may_wrap():
+    # CommonMark allows spaces/tabs and up to one line ending around an
+    # inline link's destination and title -- the form formatters and
+    # hard-wrapped documents produce. The bare scan allowed no line
+    # ending around the destination at all, so every wrapped link was
+    # invisible: no graph edge, no W001, no orphan coverage (W002) from
+    # a wrapped index.md entry.
+    assert extract_link_targets("[t](\nb.md)") == ["b.md"]
+    assert extract_link_targets("[t](b.md\n)") == ["b.md"]
+    assert extract_link_targets("[t](  \n  b.md  \n  )") == ["b.md"]
+    assert extract_link_targets("[t](\nmy doc.md\n)") == ["my doc.md"]
+    assert extract_link_targets("[t](\n<my doc.md>\n)") == ["my doc.md"]
+    # The separator before a title may wrap, in all three title forms,
+    # and whitespace may follow the title.
+    assert extract_link_targets('[t](b.md\n"title")') == ["b.md"]
+    assert extract_link_targets("[t](b.md\n'title')") == ["b.md"]
+    assert extract_link_targets("[t](b.md\n(title))") == ["b.md"]
+    assert extract_link_targets('[t](b.md "title"\n)') == ["b.md"]
+    # An image wrapped that way stays an image.
+    assert extract_link_targets("![i](\nimg.png\n) [t](b.md)") == ["b.md"]
+
+
+def test_title_may_span_lines_and_escape_its_delimiter():
+    # A link title may span lines (never a blank one) and may contain
+    # its own delimiter backslash-escaped. Extraction knew neither: a
+    # wrapped title made the whole link vanish, and an escaped quote
+    # extracted the phantom target 'b.md "title "x" end"'.
+    assert extract_link_targets('[t](b.md "title\nmore")') == ["b.md"]
+    assert extract_link_targets("[t](b.md 'title\nmore')") == ["b.md"]
+    assert extract_link_targets("[t](b.md (title\nmore))") == ["b.md"]
+    assert extract_link_targets(r'[t](b.md "title \"x\" end")') == ["b.md"]
+    assert extract_link_targets(r"[t](b.md 'it\'s fine')") == ["b.md"]
+    assert extract_link_targets(r"[t](b.md (title \) end))") == ["b.md"]
+    assert extract_link_targets('[t](<b.md> "title\nmore")') == ["b.md"]
+    # Reference definitions follow the same title grammar, on the
+    # destination's line or the following one.
+    assert extract_link_targets('[a]: b.md "title\nmore"\n\n[a]') == ["b.md"]
+    assert extract_link_targets('[a]: b.md\n  "title\n  more"\n\n[a]') == ["b.md"]
+    assert extract_link_targets('[a]: b.md "title \\"x\\""\n\n[a]') == ["b.md"]
+    assert extract_link_targets('> [a]: b.md "title\n> more"\n\n[a]') == ["b.md"]
+
+
+def test_wrapped_link_literal_boundaries():
+    # A blank line ends the paragraph: no component may be separated by
+    # one, a title may not contain one, and a line ending inside the
+    # destination itself is not a link. The angle form used to accept
+    # the blank-line title separator (``\s*``) outright.
+    assert extract_link_targets("[t](\n\nb.md)") == []
+    assert extract_link_targets("[t](b.md\n\n)") == []
+    assert extract_link_targets('[t](b.md "title\n\nmore")') == []
+    assert extract_link_targets('[t](<b.md>\n\n"title")') == []
+    assert extract_link_targets("[t](b.md\nc.md)") == []
+    assert extract_link_targets('[t](b.md "title\nmore)') == []
+
+
+def test_wrapped_link_soup_stays_fast():
+    for body in (
+        "[t](\nb.md \"title\nmore\") " * 5000,
+        '[a](b.md "title\n' * 5000,
+        r'[a](b.md "title \"x\" ' * 5000,
+        "[a](\n" * 5000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_wrapped_link_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # A prose mention of b.md comes first; the wrapped entry
+            # after it must still confer coverage (offsets, not
+            # de-duplicated targets, decide what is an entry).
+            "index.md": (
+                "# I\n\nSee [B](b.md) in prose.\n\n"
+                '* [B](\n  b.md "The\n  B entry")\n'
+            ),
+            "a.md": _FM + 'See [B](\nb.md) and [gone](gone.md "x\ny").\n',
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == [{"source": "a", "target": "gone.md"}]
+    assert orphans(bundle) == ["a", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") in codes
+    assert ("W002", "b.md") not in codes
+    assert ("W002", "c.md") in codes

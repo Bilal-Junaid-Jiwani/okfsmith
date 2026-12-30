@@ -22,7 +22,7 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 
 ## Latest release
 
-**v0.45.9** — a quoted link title may contain `)` (`[t](b.md "title ) paren")` names `b.md`) in the graph and validation, and the docs builder renders multi-backtick code spans as one span, so documented link examples stay code instead of becoming live links. Recent work: entity references in link destinations, reference definitions inside a blockquote, and reference-link labels that wrap across a line break.
+**v0.45.10** — wrapped inline links count in the graph and validation: whitespace with up to one line ending may surround a destination and title, and a title may span lines or carry its delimiter escaped, never across a blank line. Recent work: a quoted link title may contain `)`, entity references in link destinations, and reference definitions inside a blockquote.
 
 ## Facts that matter
 

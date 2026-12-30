@@ -5,6 +5,33 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.45.10] - 2026-12-30
+
+### Fixed
+
+- **Wrapped inline links and multi-line titles are real links.**
+  CommonMark allows spaces/tabs and up to one line ending around an
+  inline link's destination and title — the formatter- and
+  hard-wrapped form (`[t](` / `b.md` / `)`) — and a title may itself
+  span lines or contain its delimiter backslash-escaped
+  (`[t](b.md "title \"x\"")`). Extraction allowed no line ending
+  around a bare destination and knew neither title form, so a wrapped
+  link was invisible (no graph edge, no W001, no orphan coverage
+  (W002) from a wrapped `index.md` entry) and an escaped quote
+  extracted the phantom target `b.md "title "x" end"`, while the
+  angle-wrapped form wrongly accepted a blank-line title separator.
+  Inline and reference-definition titles now share one grammar (all
+  three forms, line-spanning, escaped delimiters, never across a
+  blank line), and the validator's index-coverage scan reads the
+  whole index with link offsets — keeping links that start on a
+  list-item line — so a wrapped entry confers W002 coverage exactly
+  as the graph's orphan scan already saw it, and a prose mention of
+  the same target no longer shadows the entry after it. Pinned by
+  five tests in `tests/test_links_fixes.py` (wrapped components, all
+  title forms inline and in definitions, blank-line boundaries,
+  adversarial-input timing, graph edges + orphan coverage + validator
+  W001/W002).
+
 ## [0.45.9] - 2026-12-29
 
 ### Fixed

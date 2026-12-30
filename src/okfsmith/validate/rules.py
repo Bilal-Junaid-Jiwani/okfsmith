@@ -15,6 +15,7 @@ Stdlib + pyyaml only.
 
 from __future__ import annotations
 
+import bisect
 import posixpath
 import re
 from collections.abc import Callable, Mapping
@@ -35,7 +36,7 @@ from okfsmith.core.temporal import _parse_window_end as _inclusive_window_end
 from okfsmith.links import (  # shared link resolution (W001)
     decode_link_target,
     extract_link_targets,
-    link_reference_definitions,
+    extract_link_targets_with_offsets,
     mask_code_and_comments,
     resolve_link,
 )
@@ -136,6 +137,9 @@ _LOG_HEADING_RE = re.compile(r"^##[ \t]+(\S(?:.*\S)?)[ \t]*$", re.MULTILINE)
 _DATE_SHAPE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _CITATIONS_RE = re.compile(r"^#{1,6}[ \t]+citations[ \t]*$", re.IGNORECASE | re.MULTILINE)
 _LIST_ITEM_RE = re.compile(r"^(?:[ \t]*[-*+][ \t]+|[ \t]*\d+[.)][ \t]+)")
+# Same, without the anchor, for matching at a known line-start offset
+# (``^`` does not match at an arbitrary ``pos``).
+_LIST_ITEM_AT_RE = re.compile(r"(?:[ \t]*[-*+][ \t]+|[ \t]*\d+[.)][ \t]+)")
 _HEADING_ANY_RE = re.compile(r"^#{1,6}[ \t]")
 
 
@@ -442,32 +446,43 @@ def _collect_index_coverage(root: Path, index_docs: list[_Doc]) -> tuple[set[str
     for doc in index_docs:
         base_rel = posixpath.dirname(doc.rel)
         stripped = _strip_code(doc.body)
-        # Reference-style entries (`* [Title][label]`) resolve through the
-        # body's `[label]: target` definitions, which sit outside the list
-        # line being scanned — hand them over explicitly.
-        definitions = link_reference_definitions(stripped)
-        for line in stripped.splitlines():
-            if not _LIST_ITEM_RE.match(line):
+        # Scan the whole body once, with offsets, and keep only links
+        # that *start* on a list-item line. Scanning line by line missed
+        # every entry whose link wraps onto following lines (a wrapped
+        # destination or title, a wrapped label) — the graph's orphan
+        # scan, which reads the whole index, covered the concept while
+        # W002 still flagged it. Offsets (one per occurrence, never
+        # de-duplicated) also keep a prose mention of the same target
+        # from shadowing the entry that follows it (L10).
+        line_starts = [0]
+        list_starts: set[int] = set()
+        for match in re.finditer(r"\n", stripped):
+            line_starts.append(match.end())
+        for start in line_starts:
+            if _LIST_ITEM_AT_RE.match(stripped, start):
+                list_starts.add(start)
+        for offset, raw_target in extract_link_targets_with_offsets(stripped):
+            line_idx = bisect.bisect_right(line_starts, offset) - 1
+            if line_starts[line_idx] not in list_starts:
                 continue
-            for raw_target in extract_link_targets(line, definitions):
-                target = _clean_target(raw_target)
-                if not target or _is_external(target):
-                    continue
-                rel = _resolve_target(root, base_rel, target)
-                if rel is None:
-                    continue
-                resolved = _resolve_contained(root, rel)
-                if resolved is None:
-                    continue
-                if resolved.is_dir():
-                    prefixes.add(rel)
-                elif resolved.is_file():
-                    stem = rel[: -len(".md")] if rel.endswith(".md") else rel
-                    ids.add(stem)
-                else:
-                    alt = _resolve_contained(root, rel + ".md")
-                    if alt is not None and alt.is_file():
-                        ids.add(rel)
+            target = _clean_target(raw_target)
+            if not target or _is_external(target):
+                continue
+            rel = _resolve_target(root, base_rel, target)
+            if rel is None:
+                continue
+            resolved = _resolve_contained(root, rel)
+            if resolved is None:
+                continue
+            if resolved.is_dir():
+                prefixes.add(rel)
+            elif resolved.is_file():
+                stem = rel[: -len(".md")] if rel.endswith(".md") else rel
+                ids.add(stem)
+            else:
+                alt = _resolve_contained(root, rel + ".md")
+                if alt is not None and alt.is_file():
+                    ids.add(rel)
     return ids, prefixes
 
 
