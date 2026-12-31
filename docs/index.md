@@ -22,7 +22,7 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 
 ## Latest release
 
-**v0.45.10** — wrapped inline links count in the graph and validation: whitespace with up to one line ending may surround a destination and title, and a title may span lines or carry its delimiter escaped, never across a blank line. Recent work: a quoted link title may contain `)`, entity references in link destinations, and reference definitions inside a blockquote.
+**v0.45.11** — indented code blocks are not links: a syntax example written with four-space indent creates no graph edge, dead-link finding, or index coverage, while paragraph continuations and nested list entries still count. Recent work: wrapped inline links and multi-line titles, a quoted link title may contain `)`, and entity references in link destinations.
 
 ## Facts that matter
 

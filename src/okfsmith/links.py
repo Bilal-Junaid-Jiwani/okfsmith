@@ -261,6 +261,52 @@ _NON_CONTENT_TOKEN_RE = re.compile(r"<!--|`+|\n")
 _PARAGRAPH_END_RE = re.compile(r"\n[ \t]*\n")
 _FENCE_START_RE = re.compile(r"\n[ \t]*(?:>[ \t]?)*(?:`{3,}|~{3,})")
 
+#: Line shapes the indented-code check in :func:`mask_code_and_comments`
+#: needs: a list marker (its content indent decides how deep code inside
+#: the item must sit), an ATX heading, a thematic break, and a setext
+#: underline. An indented code block is CommonMark's third code form —
+#: four or more spaces of indent where no paragraph is open — and it was
+#: the one form masking did not know, so a syntax example written the
+#: classic way (``    [x](missing.md)`` after a blank line) extracted as
+#: a real link: a phantom graph edge, a false W001, index coverage from
+#: an example entry, and a reference definition inside the example
+#: registered document-wide.
+_LIST_MARKER_RE = re.compile(r"([-+*]|\d{1,9}[.)])([ \t]+|$)")
+_HEADING_LINE_RE = re.compile(r"#{1,6}(?:[ \t]+|$)")
+_THEMATIC_LINE_RE = re.compile(
+    r"(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$"
+)
+_SETEXT_LINE_RE = re.compile(r"(?:=+|-+)[ \t]*$")
+_QUOTE_MARKER_RE = re.compile(r" {0,3}> ?")
+
+
+def _line_context(line: str) -> tuple[int, int, str]:
+    """``(blockquote depth, indent columns, content)`` for one line.
+
+    Blockquote markers (up to three leading spaces, ``>``, one optional
+    space) are stripped first, so indent is measured inside the quote:
+    ``>     code`` is indented code in the quote, ``>    text`` is a
+    quoted paragraph. A tab advances to the next multiple of four
+    columns, as CommonMark expands it.
+    """
+    depth = 0
+    rest = line
+    while True:
+        match = _QUOTE_MARKER_RE.match(rest)
+        if match is None:
+            break
+        depth += 1
+        rest = rest[match.end() :]
+    columns = 0
+    index = 0
+    while index < len(rest) and rest[index] in " \t":
+        if rest[index] == "\t":
+            columns = (columns // 4 + 1) * 4
+        else:
+            columns += 1
+        index += 1
+    return depth, columns, rest[index:]
+
 
 def _is_escaped(text: str, pos: int) -> bool:
     """True when *pos* is preceded by an odd number of backslashes."""
@@ -330,19 +376,20 @@ def _is_image_marker(text: str, pos: int) -> bool:
 
 
 def mask_code_and_comments(text: str) -> str:
-    """*text* with fenced code, inline code spans, and HTML comments blanked.
+    """*text* with code (fenced, indented, inline spans) and comments blanked.
 
     Masked characters become spaces; newlines and the overall length are
     preserved, so line-oriented callers (the validator's per-line
     ``index.md`` entry scan) keep their line structure. Link-shaped text in
     code or comments is not a link — a bundle documenting Markdown syntax
-    (`` `[x](missing.md)` ``, a fenced example, a commented-out draft entry)
-    must not gain graph edges, dead-link W001 findings, or index coverage
-    from it, and a reference definition inside code/a comment defines
-    nothing. This is the single shared implementation: extraction applies
-    it here, and the validator's code-stripping delegates to it instead of
-    its old crude regexes (which knew neither tilde fences, longer fences,
-    multi-backtick spans, nor comments at all).
+    (`` `[x](missing.md)` ``, a fenced or indented example, a
+    commented-out draft entry) must not gain graph edges, dead-link W001
+    findings, or index coverage from it, and a reference definition inside
+    code/a comment defines nothing. This is the single shared
+    implementation: extraction applies it here, and the validator's
+    code-stripping delegates to it instead of its old crude regexes
+    (which knew neither tilde fences, longer fences, multi-backtick
+    spans, nor comments at all).
 
     CommonMark details kept: a fence closes only on a same-character run at
     least as long as the opener with no info string; a backtick fence's
@@ -350,10 +397,15 @@ def mask_code_and_comments(text: str) -> str:
     run of exactly the opener's length within the same paragraph (an
     unmatched backtick is literal text and hides nothing after it); a
     comment opener inside a code span (`` `<!--` ``) starts no comment,
-    and markers inside a fence or comment are inert. Backtick-run and
-    boundary positions are precomputed once and bisected, so adversarial
-    backtick soup stays linear-ish instead of rescanning per opener
-    (QA H3 posture).
+    and markers inside a fence or comment are inert. An indented code
+    block — four-plus columns of indent (a tab counts) where no paragraph
+    is open, inside a blockquote or a list item measured from that
+    container's content indent — is masked line by line, blank lines
+    inside it included; the same indent as a paragraph continuation, a
+    list item's own paragraph, or a nested list entry stays content, so
+    real links there still count. Backtick-run and boundary positions
+    are precomputed once and bisected, so adversarial backtick soup stays
+    linear-ish instead of rescanning per opener (QA H3 posture).
     """
     if not text:
         return text
@@ -374,6 +426,19 @@ def mask_code_and_comments(text: str) -> str:
     )
 
     fence: tuple[str, int] | None = None
+    # Indented-code state, tracked per line (the token scan below visits
+    # every line start except lines inside a multi-line comment or code
+    # span, whose paragraph context simply carries over). ``prev_kind``
+    # is what the previous line left open: an indented block may only
+    # start where no paragraph is open (``start``/``blank``/``block``),
+    # never as a paragraph continuation. ``list_stacks`` maps blockquote
+    # depth to the open list items there as ``(marker, content)`` indents,
+    # so code inside an item must sit four columns past its content
+    # indent while the item's own indented paragraph stays content.
+    prev_kind = "start"
+    blank_run = 0
+    in_indented_code = False
+    list_stacks: dict[int, list[tuple[int, int]]] = {}
     pos = 0
     length = len(text)
     while pos < length:
@@ -392,8 +457,36 @@ def mask_code_and_comments(text: str) -> str:
                         and not info.strip()
                     ):
                         fence = None
+                prev_kind = "block"
+                blank_run = 0
                 pos = line_end
                 continue
+            depth, indent, content = _line_context(text[pos:line_end])
+            if not content:
+                blank_run += 1
+                prev_kind = "blank"
+                if blank_run >= 2 and not in_indented_code:
+                    # Two blank lines end a list (CommonMark); they do
+                    # not end an indented code block, which may carry
+                    # blank lines and resume indented after them.
+                    list_stacks.clear()
+                pos = min(line_end + 1, length)
+                continue
+            blank_run = 0
+            for deeper in [d for d in list_stacks if d > depth]:
+                del list_stacks[deeper]
+            stack = list_stacks.setdefault(depth, [])
+            required = stack[-1][1] + 4 if stack else 4
+            if indent >= required and prev_kind != "paragraph":
+                # Indented code block. Checked before the fence opener:
+                # an indented ``` after a blank line is code text, not
+                # a fence that swallows the rest of the body.
+                mask(pos, line_end)
+                in_indented_code = True
+                prev_kind = "block"
+                pos = line_end
+                continue
+            in_indented_code = False
             if fence_match and not (
                 fence_match.group(1).startswith("`")
                 and "`" in fence_match.group(2)
@@ -401,8 +494,54 @@ def mask_code_and_comments(text: str) -> str:
                 run = fence_match.group(1)
                 fence = (run[0], len(run))
                 mask(pos, line_end)
+                prev_kind = "block"
                 pos = line_end
                 continue
+            # Classify what this line leaves open for the next one.
+            marker = _LIST_MARKER_RE.match(content)
+            if indent <= 3 and (
+                _HEADING_LINE_RE.match(content)
+                or _THEMATIC_LINE_RE.match(content)
+                or content.startswith("<!--")
+            ):
+                while stack and indent < stack[-1][1]:
+                    stack.pop()
+                prev_kind = "block"
+            elif prev_kind == "paragraph" and _SETEXT_LINE_RE.match(content):
+                prev_kind = "block"
+            elif marker is not None and indent < required:
+                while stack and stack[-1][0] >= indent:
+                    stack.pop()
+                marker_width = len(marker.group(1))
+                following = marker.group(2)
+                rest = content[marker.end() :]
+                if not rest.strip() or len(following.expandtabs(4)) >= 5:
+                    # Five-plus spaces after the marker (or an empty
+                    # item) put the content one column past it, so the
+                    # rest of the line is indented code inside the item
+                    # (``-     [x](missing.md)``), not item text.
+                    content_indent = indent + marker_width + 1
+                else:
+                    content_indent = (
+                        indent + marker_width + len(following.expandtabs(4))
+                    )
+                stack.append((indent, content_indent))
+                if rest.strip() and len(following.expandtabs(4)) >= 5:
+                    mask(pos, line_end)
+                    in_indented_code = True
+                    prev_kind = "block"
+                    pos = line_end
+                    continue
+                prev_kind = "paragraph"
+            else:
+                if prev_kind != "paragraph":
+                    # A dedented paragraph after a blank line is outside
+                    # the list items it no longer reaches into; a lazy
+                    # continuation line (previous line still a paragraph)
+                    # leaves the stack alone.
+                    while stack and indent < stack[-1][1]:
+                        stack.pop()
+                prev_kind = "paragraph"
         token = _NON_CONTENT_TOKEN_RE.search(text, pos)
         if token is None:
             break
@@ -568,8 +707,8 @@ def link_reference_definitions(body: str) -> dict[str, str]:
 
     The first definition of a label wins (CommonMark); later duplicates are
     ignored. Footnote definitions (``[^label]: ...``) never count, and a
-    definition inside fenced/inline code or an HTML comment defines
-    nothing. Bodies longer than 1 MiB are truncated before scanning
+    definition inside fenced, indented, or inline code or an HTML
+    comment defines nothing. Bodies longer than 1 MiB are truncated before scanning
     (QA H3).
     """
     text = _mask_escaped_punctuation(
@@ -730,8 +869,8 @@ def extract_link_targets_with_offsets(
     (``<a href="target">``, any attribute order/quoting, character
     references decoded; ``<img src>`` and href-less anchors never count)
     — merged with the Markdown forms in document order. Link-shaped text
-    inside fenced code, inline code spans, or HTML comments is not a link
-    and is masked before scanning (see :func:`mask_code_and_comments`), and
+    inside fenced or indented code, inline code spans, or HTML
+    comments is not a link and is masked before scanning (see :func:`mask_code_and_comments`), and
     neither is a backslash-escaped opener (``\\[text](target)``,
     ``\\[text][label]``, ``\\<a href="target">`` render as literal text);
     an escaped image marker (``\\![alt](target)``) is a link, and an escaped

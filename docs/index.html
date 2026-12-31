@@ -149,7 +149,7 @@
 </li>
 </ul>
 <h2 id="latest-release">Latest release</h2>
-<p><strong>v0.45.10</strong> — wrapped inline links count in the graph and validation: whitespace with up to one line ending may surround a destination and title, and a title may span lines or carry its delimiter escaped, never across a blank line. Recent work: a quoted link title may contain <code>)</code>, entity references in link destinations, and reference definitions inside a blockquote.</p>
+<p><strong>v0.45.11</strong> — indented code blocks are not links: a syntax example written with four-space indent creates no graph edge, dead-link finding, or index coverage, while paragraph continuations and nested list entries still count. Recent work: wrapped inline links and multi-line titles, a quoted link title may contain <code>)</code>, and entity references in link destinations.</p>
 <h2 id="facts-that-matter">Facts that matter</h2>
 <ul>
 <li><strong>Spec</strong>: OKF v0.2 (<code>GoogleCloudPlatform/open-knowledge-format</code>), §11 conformance rules enforced by <code>validate</code>.

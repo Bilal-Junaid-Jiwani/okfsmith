@@ -120,7 +120,7 @@ def _safe_yaml(text: str) -> tuple[bool, object]:
 
 
 def _strip_code(text: str) -> str:
-    """Blank fenced/inline code and HTML comments in *text* (lines kept).
+    """Blank fenced/indented/inline code and HTML comments (lines kept).
 
     Delegates to the shared :func:`okfsmith.links.mask_code_and_comments`
     so the validator, graph, and orphan scan agree on what is content;
@@ -415,7 +415,7 @@ def _warn_broken_links(
     seen: set[str] = set()
     # Link extraction is shared with the graph (okfsmith.links); the shared
     # extractor already strips CommonMark titles (M12). Code is stripped first
-    # so links inside fenced/inline code are never link-checked.
+    # so links inside fenced/indented/inline code are never link-checked.
     for raw_target in extract_link_targets(_strip_code(doc.body)):
         target = _clean_target(raw_target)
         if not target or _is_external(target) or target in seen:

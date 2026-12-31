@@ -1401,3 +1401,97 @@ def test_wrapped_link_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") in codes
     assert ("W002", "b.md") not in codes
     assert ("W002", "c.md") in codes
+
+
+# ---------------------------------------------------------------------------
+# Indented code blocks are not links (0.45.11)
+# ---------------------------------------------------------------------------
+
+
+def test_links_in_indented_code_never_count():
+    # Indented code is CommonMark's third code form; masking knew fenced
+    # and inline code but not this one, so a syntax example written the
+    # classic way extracted as a real link (phantom edge, false W001),
+    # and a definition inside the example registered document-wide.
+    body = (
+        "Syntax example:\n\n"
+        "    [example](missing.md)\n"
+        "    <a href=\"also-missing.md\">x</a>\n\n"
+        "Real [a](a.md).\n"
+    )
+    assert extract_link_targets(body) == ["a.md"]
+    # A tab is four columns; code may follow a heading with no blank
+    # line, and may resume after blank lines inside the block.
+    assert extract_link_targets("\t[x](missing.md)\n\n[y](b.md)") == ["b.md"]
+    assert extract_link_targets("# H\n    [x](missing.md)\n[y](b.md)") == ["b.md"]
+    assert extract_link_targets(
+        "    [x](missing.md)\n\n    [y](also.md)\n\n[z](b.md)"
+    ) == ["b.md"]
+    # Definitions inside indented code define nothing, at top level or
+    # in a blockquote (indent measured inside the quote).
+    assert extract_link_targets("[x]\n\n    [x]: missing.md\n") == []
+    assert extract_link_targets(
+        "> quote\n>\n>     [x](missing.md)\n\n[y](b.md)"
+    ) == ["b.md"]
+    # An indented ``` after a blank line is code text, not a fence that
+    # swallows the rest of the body.
+    assert extract_link_targets("para\n\n    ```\nreal [y](b.md)\n") == ["b.md"]
+
+
+def test_indented_content_that_is_not_code_still_counts():
+    # The same indent is content where a paragraph is open, inside a
+    # list item's own paragraph, or as a nested list entry -- masking
+    # those would hide real links and index coverage.
+    assert extract_link_targets("para text\n    [x](b.md)\n") == ["b.md"]
+    assert extract_link_targets("- item\n\n    [x](b.md)\n") == ["b.md"]
+    assert extract_link_targets("1. item\n\n    [x](b.md)\n") == ["b.md"]
+    assert extract_link_targets(
+        "- [A](a.md)\n    - [B](b.md)\n"
+    ) == ["a.md", "b.md"]
+    assert extract_link_targets(
+        "- [A](a.md)\n\n    - [B](b.md)\n"
+    ) == ["a.md", "b.md"]
+    assert extract_link_targets("> quote\n>     [x](b.md)\n") == ["b.md"]
+    # Code inside a list item sits four columns past its content
+    # indent, including five-plus spaces after the marker itself.
+    assert extract_link_targets(
+        "- item\n\n      [x](missing.md)\n\n[y](b.md)"
+    ) == ["b.md"]
+    assert extract_link_targets("-     [x](missing.md)\n\n[y](b.md)") == ["b.md"]
+
+
+def test_indented_code_soup_stays_fast():
+    for body in (
+        "    [x](missing.md)\n\n" * 5000,
+        "- item\n\n    [x](b.md)\n\n" * 5000,
+        ">     [x](missing.md)\n>\n" * 5000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_indented_code_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The indented entry is a code example, not coverage for b.
+            "index.md": "# I\n\n* [A](a.md)\n\n      * [B](b.md)\n",
+            "a.md": _FM + (
+                "Example:\n\n    [x](missing.md)\n\nSee [B](b.md).\n"
+            ),
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == []
+    assert orphans(bundle) == ["b", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") not in codes
+    assert ("W002", "b.md") in codes
+    assert ("W002", "a.md") not in codes

@@ -5,6 +5,29 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.45.11] - 2026-12-31
+
+### Fixed
+
+- **Indented code blocks are not links.** Indented code is CommonMark's
+  third code form — four or more columns of indent where no paragraph
+  is open — but masking knew only fenced and inline code, so a syntax
+  example written the classic way (`    [x](missing.md)` after a blank
+  line) extracted as a real link: a phantom graph edge, a false W001,
+  orphan coverage (W002) from an example `index.md` entry, and a
+  reference definition inside the example registered document-wide,
+  while an indented ``` after a blank line was read as a fence opener
+  that swallowed the rest of the body. Masking now tracks paragraph,
+  blockquote, and list context per line: indent is measured inside a
+  blockquote and from a list item's content indent (including
+  five-plus spaces after the marker itself), blank lines inside the
+  block are carried, and the same indent as a paragraph continuation,
+  a list item's own paragraph, or a nested list entry stays content,
+  so real links there still count. Pinned by four tests in
+  `tests/test_links_fixes.py` (top-level/tab/heading/blockquote forms,
+  definitions in indented code, non-code boundaries, adversarial-input
+  timing, graph edges + orphan coverage + validator W001/W002).
+
 ## [0.45.10] - 2026-12-30
 
 ### Fixed
