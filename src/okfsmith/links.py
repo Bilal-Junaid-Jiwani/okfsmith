@@ -279,6 +279,80 @@ _THEMATIC_LINE_RE = re.compile(
 _SETEXT_LINE_RE = re.compile(r"(?:=+|-+)[ \t]*$")
 _QUOTE_MARKER_RE = re.compile(r" {0,3}> ?")
 
+#: CommonMark HTML blocks: Markdown is not parsed inside one, so a
+#: link-shaped line in a ``<div>`` layout block, a ``<pre>`` example, or a
+#: ``<script>`` string is not a link — but masking knew only code and
+#: comments, so every such line extracted as a real link (a phantom graph
+#: edge, a false W001, orphan coverage (W002) from an ``index.md`` example
+#: inside a layout ``<div>``, and a reference definition inside the block
+#: registered document-wide), while a raw-HTML anchor in the same block
+#: *is* rendered and must keep counting. The opener forms below are
+#: CommonMark's seven HTML-block conditions (condition 2, an HTML comment,
+#: is already masked wherever it appears): raw-text tags
+#: (``script``/``style``/``textarea``) and processing instructions,
+#: declarations, and CDATA sections run to their end marker and render no
+#: content at all; ``pre`` and the block-tag / complete-tag forms run to
+#: the next blank line (or their ``</pre>``) with anchors live and
+#: Markdown inert. A complete-tag block (condition 7) may not interrupt a
+#: paragraph; the other forms may.
+_HTML_RAW_TAG_RE = re.compile(r"<(pre|script|style|textarea)(?=[\s>]|$)", re.I)
+_HTML_BLOCK_TAG_RE = re.compile(
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption"
+    r"|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset"
+    r"|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header"
+    r"|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol"
+    r"|optgroup|option|p|param|search|section|summary|table|tbody|td"
+    r"|tfoot|th|thead|title|tr|track|ul)(?=[\s>]|/>|$)",
+    re.I,
+)
+_HTML_COMPLETE_TAG_RE = re.compile(
+    r"(?:</([A-Za-z][A-Za-z0-9-]*)\s*>"
+    r"|<([A-Za-z][A-Za-z0-9-]*)"
+    r"(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*"
+    r"(?:\s*=\s*(?:[^ \t\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*"
+    r"\s*/?>)[ \t]*$"
+)
+#: Characters that change state while masking an HTML block line.
+_HTML_INTERESTING_RE = re.compile(r"<!--|-->|[<>\[\]\"']")
+
+
+def _html_block_opener(content: str) -> tuple[str, str | None, bool] | None:
+    """``(mode, end marker, may interrupt a paragraph)`` if *content* opens
+    a CommonMark HTML block, else ``None``.
+
+    ``mode`` is ``"raw"`` when nothing in the block renders (script/style/
+    textarea text, a processing instruction, a declaration, a CDATA
+    section) and ``"html"`` when raw HTML renders but Markdown does not
+    (``pre``, block tags, a lone complete tag). ``end marker`` is the
+    lower-case text whose line ends the block, or ``None`` when a blank
+    line ends it.
+    """
+    if not content.startswith("<"):
+        return None
+    raw = _HTML_RAW_TAG_RE.match(content)
+    if raw is not None:
+        tag = raw.group(1).lower()
+        return ("html" if tag == "pre" else "raw", f"</{tag}", True)
+    if content.startswith("<?"):
+        return ("raw", "?>", True)
+    if content.startswith("<![CDATA["):
+        return ("raw", "]]>", True)
+    if re.match(r"<![A-Z]", content):
+        return ("raw", ">", True)
+    if _HTML_BLOCK_TAG_RE.match(content):
+        return ("html", None, True)
+    complete = _HTML_COMPLETE_TAG_RE.match(content)
+    if complete is not None:
+        open_tag = complete.group(2)
+        if open_tag is None or open_tag.lower() not in (
+            "pre",
+            "script",
+            "style",
+            "textarea",
+        ):
+            return ("html", None, False)
+    return None
+
 
 def _line_context(line: str) -> tuple[int, int, str]:
     """``(blockquote depth, indent columns, content)`` for one line.
@@ -376,7 +450,7 @@ def _is_image_marker(text: str, pos: int) -> bool:
 
 
 def mask_code_and_comments(text: str) -> str:
-    """*text* with code (fenced, indented, inline spans) and comments blanked.
+    """*text* with code, comments, and HTML blocks made link-inert.
 
     Masked characters become spaces; newlines and the overall length are
     preserved, so line-oriented callers (the validator's per-line
@@ -385,7 +459,13 @@ def mask_code_and_comments(text: str) -> str:
     (`` `[x](missing.md)` ``, a fenced or indented example, a
     commented-out draft entry) must not gain graph edges, dead-link W001
     findings, or index coverage from it, and a reference definition inside
-    code/a comment defines nothing. This is the single shared
+    code/a comment defines nothing. Markdown inside a CommonMark HTML
+    block is likewise inert (its brackets are blanked; brackets inside a
+    tag become the escaped-punctuation placeholder so an anchor's
+    ``href="a[1].md"`` survives for the HTML scan), while a raw-HTML
+    anchor in the block stays live exactly as it renders; script/style/
+    textarea text, processing instructions, declarations, and CDATA
+    sections render nothing and are blanked whole. This is the single shared
     implementation: extraction applies it here, and the validator's
     code-stripping delegates to it instead of its old crude regexes
     (which knew neither tilde fences, longer fences, multi-backtick
@@ -403,7 +483,13 @@ def mask_code_and_comments(text: str) -> str:
     container's content indent — is masked line by line, blank lines
     inside it included; the same indent as a paragraph continuation, a
     list item's own paragraph, or a nested list entry stays content, so
-    real links there still count. Backtick-run and boundary positions
+    real links there still count. An HTML block opens at a line start
+    (inside a blockquote, or as a list item's first content) under
+    CommonMark's seven conditions — a lone complete tag may not interrupt
+    a paragraph, the other forms may — and ends at its end marker's line
+    or the next blank line; leaving the blockquote or dedenting out of
+    the list item ends it too, and Markdown after the blank line counts
+    again. Backtick-run and boundary positions
     are precomputed once and bisected, so adversarial backtick soup stays
     linear-ish instead of rescanning per opener (QA H3 posture).
     """
@@ -415,6 +501,71 @@ def mask_code_and_comments(text: str) -> str:
         for i in range(start, end):
             if chars[i] != "\n":
                 chars[i] = " "
+
+    # HTML-block scanner state, carried across the block's lines: inside
+    # a tag (brackets there are attribute text, placeholder-masked so an
+    # anchor href keeps them), inside a quoted attribute value, or inside
+    # an HTML comment (blanked whole, anchors included).
+    html_in_tag = False
+    html_tag_quote: str | None = None
+    html_comment_start: int | None = None
+
+    def mask_html_text(start: int, end: int) -> None:
+        """Blank Markdown brackets in ``text[start:end]`` (an HTML block
+        line or line remainder), preserving tags and anchors."""
+        nonlocal html_in_tag, html_tag_quote, html_comment_start
+        for token in _HTML_INTERESTING_RE.finditer(text, start, end):
+            piece = token.group()
+            if html_comment_start is not None:
+                if piece == "-->":
+                    mask(max(html_comment_start, start), token.end())
+                    html_comment_start = None
+                continue
+            if piece in "[]":
+                chars[token.start()] = (
+                    chr(_PLACEHOLDER_BASE + ord(piece))
+                    if html_in_tag
+                    else " "
+                )
+            elif html_in_tag:
+                if html_tag_quote is not None:
+                    if piece == html_tag_quote:
+                        html_tag_quote = None
+                elif piece in "\"'":
+                    html_tag_quote = piece
+                elif piece == ">":
+                    html_in_tag = False
+            elif piece == "<!--":
+                html_comment_start = token.start()
+            elif piece == "<" and token.end() < length and (
+                text[token.end()].isalpha() or text[token.end()] in "/!?"
+            ):
+                html_in_tag = True
+        if html_comment_start is not None:
+            mask(max(html_comment_start, start), end)
+
+    def consume_html_line(
+        start: int, end: int, mode: str, end_marker: str | None
+    ) -> bool:
+        """Mask one HTML-block line; True while the block continues."""
+        if end_marker is not None:
+            found = text[start:end].lower().find(end_marker)
+            if found != -1:
+                marker_end = start + found + len(end_marker)
+                if mode == "raw":
+                    # Nothing up to the end marker renders; the rest of
+                    # the line is ordinary HTML-block text, where an
+                    # anchor after ``</script>`` still renders.
+                    mask(start, marker_end)
+                    mask_html_text(marker_end, end)
+                else:
+                    mask_html_text(start, end)
+                return False
+        if mode == "raw":
+            mask(start, end)
+        else:
+            mask_html_text(start, end)
+        return True
 
     # Same-length closing-run lookup for code spans, plus span boundaries.
     runs: dict[int, list[int]] = {}
@@ -436,9 +587,13 @@ def mask_code_and_comments(text: str) -> str:
     # so code inside an item must sit four columns past its content
     # indent while the item's own indented paragraph stays content.
     prev_kind = "start"
+    prev_depth = 0
     blank_run = 0
     in_indented_code = False
     list_stacks: dict[int, list[tuple[int, int]]] = {}
+    # Open HTML block: (mode, end marker, blockquote depth, minimum
+    # continuation indent). See _html_block_opener for mode/end marker.
+    html_block: tuple[str, str | None, int, int] | None = None
     pos = 0
     length = len(text)
     while pos < length:
@@ -459,12 +614,49 @@ def mask_code_and_comments(text: str) -> str:
                         fence = None
                 prev_kind = "block"
                 blank_run = 0
-                pos = line_end
+                # An empty line inside the fence must still advance
+                # past its newline, or the scan revisits it forever.
+                pos = line_end if line_end > pos else min(line_end + 1, length)
                 continue
             depth, indent, content = _line_context(text[pos:line_end])
+            if html_block is not None:
+                mode, end_marker, html_depth, min_indent = html_block
+                continues = depth >= html_depth and (
+                    (not content and end_marker is not None)
+                    or (
+                        bool(content)
+                        and (indent >= min_indent or depth > html_depth)
+                    )
+                )
+                if continues:
+                    if not content:
+                        # Blank line inside a raw/pre block: carried,
+                        # like a blank line inside indented code.
+                        mask(pos, line_end)
+                    elif not consume_html_line(pos, line_end, mode, end_marker):
+                        html_block = None
+                        html_in_tag = False
+                        html_tag_quote = None
+                        html_comment_start = None
+                    prev_kind = "block"
+                    prev_depth = depth
+                    blank_run = 0
+                    in_indented_code = False
+                    pos = (
+                        line_end if line_end > pos else min(line_end + 1, length)
+                    )
+                    continue
+                # A blank line (blank-terminated forms), leaving the
+                # blockquote, or dedenting out of the list item ends
+                # the block; this line is ordinary Markdown again.
+                html_block = None
+                html_in_tag = False
+                html_tag_quote = None
+                html_comment_start = None
             if not content:
                 blank_run += 1
                 prev_kind = "blank"
+                prev_depth = depth
                 if blank_run >= 2 and not in_indented_code:
                     # Two blank lines end a list (CommonMark); they do
                     # not end an indented code block, which may carry
@@ -484,6 +676,7 @@ def mask_code_and_comments(text: str) -> str:
                 mask(pos, line_end)
                 in_indented_code = True
                 prev_kind = "block"
+                prev_depth = depth
                 pos = line_end
                 continue
             in_indented_code = False
@@ -495,8 +688,59 @@ def mask_code_and_comments(text: str) -> str:
                 fence = (run[0], len(run))
                 mask(pos, line_end)
                 prev_kind = "block"
+                prev_depth = depth
                 pos = line_end
                 continue
+            # HTML block opener: at the line start (up to three columns
+            # of indent, or three past a list item's content indent), or
+            # as a list item's first content. Checked before the line
+            # classification so a block tag interrupting a paragraph is
+            # not read as its continuation; a lone complete tag may not
+            # interrupt one (CommonMark condition 7).
+            marker = _LIST_MARKER_RE.match(content)
+            indent_limit = (
+                stack[-1][1] + 3 if stack and indent >= stack[-1][1] else 3
+            )
+            opener = (
+                _html_block_opener(content) if indent <= indent_limit else None
+            )
+            min_indent = stack[-1][1] if stack and indent >= stack[-1][1] else 0
+            marker_content_indent: int | None = None
+            if opener is None and marker is not None and indent < required:
+                following = marker.group(2)
+                rest = content[marker.end() :]
+                if rest.strip() and len(following.expandtabs(4)) < 5:
+                    opener = _html_block_opener(rest)
+                    if opener is not None:
+                        marker_content_indent = (
+                            indent
+                            + len(marker.group(1))
+                            + len(following.expandtabs(4))
+                        )
+                        min_indent = marker_content_indent
+            if opener is not None:
+                mode, end_marker, may_interrupt = opener
+                paragraph_open = (
+                    prev_kind == "paragraph"
+                    and depth == prev_depth
+                    and marker_content_indent is None
+                    and not (stack and indent < stack[-1][1])
+                )
+                if may_interrupt or not paragraph_open:
+                    if marker_content_indent is not None:
+                        while stack and stack[-1][0] >= indent:
+                            stack.pop()
+                        stack.append((indent, marker_content_indent))
+                    if consume_html_line(pos, line_end, mode, end_marker):
+                        html_block = (mode, end_marker, depth, min_indent)
+                    else:
+                        html_in_tag = False
+                        html_tag_quote = None
+                        html_comment_start = None
+                    prev_kind = "block"
+                    prev_depth = depth
+                    pos = line_end
+                    continue
             # Classify what this line leaves open for the next one.
             marker = _LIST_MARKER_RE.match(content)
             if indent <= 3 and (
@@ -542,6 +786,7 @@ def mask_code_and_comments(text: str) -> str:
                     while stack and indent < stack[-1][1]:
                         stack.pop()
                 prev_kind = "paragraph"
+            prev_depth = depth
         token = _NON_CONTENT_TOKEN_RE.search(text, pos)
         if token is None:
             break
@@ -707,8 +952,8 @@ def link_reference_definitions(body: str) -> dict[str, str]:
 
     The first definition of a label wins (CommonMark); later duplicates are
     ignored. Footnote definitions (``[^label]: ...``) never count, and a
-    definition inside fenced, indented, or inline code or an HTML
-    comment defines nothing. Bodies longer than 1 MiB are truncated before scanning
+    definition inside fenced, indented, or inline code, an HTML
+    comment, or an HTML block defines nothing. Bodies longer than 1 MiB are truncated before scanning
     (QA H3).
     """
     text = _mask_escaped_punctuation(
@@ -869,8 +1114,12 @@ def extract_link_targets_with_offsets(
     (``<a href="target">``, any attribute order/quoting, character
     references decoded; ``<img src>`` and href-less anchors never count)
     — merged with the Markdown forms in document order. Link-shaped text
-    inside fenced or indented code, inline code spans, or HTML
-    comments is not a link and is masked before scanning (see :func:`mask_code_and_comments`), and
+    inside fenced or indented code, inline code spans, HTML
+    comments, or a CommonMark HTML block (a ``<div>`` layout block, a
+    ``<pre>`` example, a ``<script>`` string) is not a link and is masked
+    before scanning (see :func:`mask_code_and_comments`) — a raw-HTML
+    anchor inside such a block still counts, as it renders, and Markdown
+    after the block's blank line counts again — and
     neither is a backslash-escaped opener (``\\[text](target)``,
     ``\\[text][label]``, ``\\<a href="target">`` render as literal text);
     an escaped image marker (``\\![alt](target)``) is a link, and an escaped

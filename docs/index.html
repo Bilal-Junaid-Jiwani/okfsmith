@@ -149,7 +149,7 @@
 </li>
 </ul>
 <h2 id="latest-release">Latest release</h2>
-<p><strong>v0.45.11</strong> — indented code blocks are not links: a syntax example written with four-space indent creates no graph edge, dead-link finding, or index coverage, while paragraph continuations and nested list entries still count. Recent work: wrapped inline links and multi-line titles, a quoted link title may contain <code>)</code>, and entity references in link destinations.</p>
+<p><strong>v0.45.12</strong> — HTML blocks are not Markdown: link-shaped text inside a <code>&lt;div&gt;</code> layout block, a <code>&lt;pre&gt;</code> example, or a <code>&lt;script&gt;</code> string creates no graph edge, dead-link finding, or index coverage, while a raw-HTML anchor in the same block still counts and Markdown after the blank line resumes. Recent work: indented code blocks are not links, wrapped inline links and multi-line titles, and a quoted link title may contain <code>)</code>.</p>
 <h2 id="facts-that-matter">Facts that matter</h2>
 <ul>
 <li><strong>Spec</strong>: OKF v0.2 (<code>GoogleCloudPlatform/open-knowledge-format</code>), §11 conformance rules enforced by <code>validate</code>.

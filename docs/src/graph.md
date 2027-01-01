@@ -46,9 +46,12 @@ links (`[text](target)`), reference-style links (`[text][label]`,
 `[label][]`, `[label]` with a `[label]: target` definition), and
 raw-HTML anchors (`<a href="target">`) all count — in
 concept bodies and in `index.md` entries alike. Link-shaped text inside
-fenced or indented code, inline code spans, or HTML comments is not a
-link: syntax examples and commented-out draft entries create no edges,
-dead links, or index coverage — while the same indent as a paragraph
+fenced or indented code, inline code spans, HTML comments, or a
+CommonMark HTML block (a `<div>` layout block, a `<pre>` example, a
+`<script>` string) is not a link: syntax examples and commented-out
+draft entries create no edges, dead links, or index coverage — while a
+raw-HTML anchor inside such a block still counts, Markdown after the
+blank line that ends it resumes, and the same indent as a paragraph
 continuation or a nested list entry is content and still counts. Neither is a backslash-escaped opener
 (`\[text](target)`, `\<a href="target">` render as literal text),
 while an escaped image marker (`\![alt](target)`) is a link, and an

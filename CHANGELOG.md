@@ -5,6 +5,29 @@ follow SemVer.
 
 ## [Unreleased]
 
+## [0.45.12] - 2027-01-01
+
+### Fixed
+
+- **HTML blocks are not Markdown.** CommonMark does not parse Markdown
+  inside an HTML block, but masking knew only code and comments, so a
+  link-shaped line in a `<div>` layout block, a `<pre>` example, or a
+  `<script>` string extracted as a real link: a phantom graph edge, a
+  false W001, orphan coverage (W002) from an `index.md` example inside a
+  layout block, and a reference definition inside the block registered
+  document-wide. Masking now tracks CommonMark's seven HTML-block forms
+  per line — in a blockquote or as a list item's first content too: a
+  lone complete tag may not interrupt a paragraph, the other forms may;
+  script/style/textarea text, processing instructions, declarations, and
+  CDATA sections render nothing and are blanked whole; a raw-HTML anchor
+  inside a block still counts exactly as it renders (brackets in its
+  href included), and Markdown after the blank line that ends the block
+  — the `<details>` pattern — resumes. A blank line inside a fenced
+  block, which the scan revisited forever, is now carried. Pinned by
+  five tests in `tests/test_links_fixes.py` (block forms, raw forms,
+  paragraph/container boundaries, adversarial-input timing, graph edges
+  + orphan coverage + validator W001/W002).
+
 ## [0.45.11] - 2026-12-31
 
 ### Fixed

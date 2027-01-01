@@ -1495,3 +1495,138 @@ def test_indented_code_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") not in codes
     assert ("W002", "b.md") in codes
     assert ("W002", "a.md") not in codes
+
+
+# ---------------------------------------------------------------------------
+# HTML blocks are not Markdown (0.45.12)
+# ---------------------------------------------------------------------------
+
+
+def test_markdown_inside_html_block_never_counts():
+    # CommonMark does not parse Markdown inside an HTML block; masking
+    # knew only code and comments, so a link-shaped line in a layout
+    # <div> extracted as a real link (phantom edge, false W001) and a
+    # definition inside the block registered document-wide. A raw-HTML
+    # anchor in the same block renders, so it still counts -- brackets
+    # in its href included -- and Markdown after the blank line that
+    # ends the block counts again.
+    body = (
+        '<div align="center">\n'
+        "[example](missing.md) <a href=\"real.md\">R</a>\n"
+        "</div>\n\n"
+        "Real [a](a.md).\n"
+    )
+    assert extract_link_targets(body) == ["real.md", "a.md"]
+    assert extract_link_targets(
+        '<div>\n<a href="a[1].md">x</a>\n</div>\n'
+    ) == ["a[1].md"]
+    assert extract_link_targets("<div>\n[x]: missing.md\n</div>\n\n[x]\n") == []
+    assert extract_link_targets(
+        "[x]: b.md\n\n<div>\n[x]\n</div>\n\n[x]\n"
+    ) == ["b.md"]
+    # A link-shaped attribute value is attribute text, not a link, and a
+    # commented-out anchor inside the block stays commented out.
+    assert extract_link_targets(
+        '<div title="[x](missing.md)">\n<!-- <a href="gone.md"> -->\n'
+        '<a href="real.md">r</a>\n</div>\n'
+    ) == ["real.md"]
+
+
+def test_raw_html_block_forms_render_nothing():
+    # script/style/textarea text, processing instructions, declarations,
+    # and CDATA sections render no content: link-shaped text and even
+    # anchor-shaped strings inside them are inert, blank lines inside
+    # them are carried, and an anchor after the end marker on the
+    # closing line renders again. <pre> is the exception: anchors in it
+    # render, Markdown in it does not.
+    assert extract_link_targets(
+        "<script>\nvar s = '[x](missing.md)';\n"
+        "var a = '<a href=\"gone.md\">';\n\n</script>\n[y](b.md)\n"
+    ) == ["b.md"]
+    assert extract_link_targets(
+        '<script src="x.js"></script> <a href="real.md">r</a> '
+        "[y](missing.md)\n[z](b.md)\n"
+    ) == ["real.md", "b.md"]
+    assert extract_link_targets(
+        "<style>\n[x](missing.md)\n</style>\n"
+        "<textarea>\n[y](also.md)\n</textarea>\n[z](b.md)\n"
+    ) == ["b.md"]
+    assert extract_link_targets(
+        "<?php echo '[x](missing.md)'; ?>\n<!DOCTYPE html>\n"
+        "<![CDATA[\n[y](also.md)\n]]>\n[z](b.md)\n"
+    ) == ["b.md"]
+    assert extract_link_targets(
+        '<pre>\n[x](missing.md) <a href="real.md">r</a>\n</pre>\n[y](b.md)\n'
+    ) == ["real.md", "b.md"]
+
+
+def test_html_block_boundaries_still_count():
+    # A lone complete tag may not interrupt a paragraph (CommonMark
+    # condition 7), inline HTML in a paragraph hides nothing, and the
+    # <details> pattern -- HTML, blank line, Markdown list -- resumes
+    # exactly where renderers resume. Blockquote and list-item blocks
+    # end when the line leaves the container.
+    assert extract_link_targets("para\n<span>\n[x](b.md)\n") == ["b.md"]
+    assert extract_link_targets(
+        "para\n<div>\n[x](missing.md)\n\n[y](b.md)\n"
+    ) == ["b.md"]
+    assert extract_link_targets(
+        "<details>\n<summary>Advanced</summary>\n\n- [x](b.md)\n\n</details>\n"
+    ) == ["b.md"]
+    assert extract_link_targets(
+        "> <div>\n> [x](missing.md)\n> </div>\n\n[y](b.md)\n"
+    ) == ["b.md"]
+    assert extract_link_targets("> <div>\n[x](b.md)\n") == ["b.md"]
+    assert extract_link_targets(
+        "- <div>\n  [x](missing.md)\n\n  [y](b.md)\n"
+    ) == ["b.md"]
+    assert extract_link_targets(
+        "- <div>\n  [x](missing.md)\n[y](b.md)\n"
+    ) == ["b.md"]
+    # A blank line inside a fenced block is carried, not revisited
+    # forever (the scan used to hang on it).
+    assert extract_link_targets(
+        "```\n\n[x](missing.md)\n\n```\n[y](b.md)\n"
+    ) == ["b.md"]
+
+
+def test_html_block_soup_stays_fast():
+    for body in (
+        "<div>\n[x](missing.md)\n</div>\n\n" * 5000,
+        "<script>\n[x](missing.md)\n</script>\n" * 5000,
+        '<div title="[x](missing.md)">\n' * 5000,
+        "<span>\n" * 20000,
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_html_block_graph_orphans_and_validator(tmp_path: Path):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The layout-block entry is an example, not coverage for b;
+            # the anchor entry covers a.
+            "index.md": (
+                "# I\n\n* <a href=\"a.md\">A</a>\n\n"
+                "<div>\n* [B](b.md)\n</div>\n"
+            ),
+            "a.md": _FM + (
+                "<div>\n[x](missing.md)\n</div>\n\nSee [B](b.md).\n"
+            ),
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == []
+    assert orphans(bundle) == ["b", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") not in codes
+    assert ("W002", "b.md") in codes
+    assert ("W002", "a.md") not in codes

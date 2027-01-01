@@ -22,7 +22,7 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 
 ## Latest release
 
-**v0.45.11** — indented code blocks are not links: a syntax example written with four-space indent creates no graph edge, dead-link finding, or index coverage, while paragraph continuations and nested list entries still count. Recent work: wrapped inline links and multi-line titles, a quoted link title may contain `)`, and entity references in link destinations.
+**v0.45.12** — HTML blocks are not Markdown: link-shaped text inside a `<div>` layout block, a `<pre>` example, or a `<script>` string creates no graph edge, dead-link finding, or index coverage, while a raw-HTML anchor in the same block still counts and Markdown after the blank line resumes. Recent work: indented code blocks are not links, wrapped inline links and multi-line titles, and a quoted link title may contain `)`.
 
 ## Facts that matter
 

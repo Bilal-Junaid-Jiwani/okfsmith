@@ -120,7 +120,7 @@ def _safe_yaml(text: str) -> tuple[bool, object]:
 
 
 def _strip_code(text: str) -> str:
-    """Blank fenced/indented/inline code and HTML comments (lines kept).
+    """Blank code, HTML comments, and HTML-block Markdown (lines kept).
 
     Delegates to the shared :func:`okfsmith.links.mask_code_and_comments`
     so the validator, graph, and orphan scan agree on what is content;
