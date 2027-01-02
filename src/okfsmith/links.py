@@ -904,14 +904,157 @@ def _normalize_label(label: str) -> str:
     return " ".join(unescaped.split()).casefold()
 
 
+def _definition_interruptions(
+    text: str, matches: list[re.Match[str]]
+) -> list[bool]:
+    """Per match in *matches*: True when it interrupts an open paragraph.
+
+    A link reference definition cannot interrupt a paragraph (CommonMark):
+    ``Foo`` / ``[bar]: b.md`` is one paragraph of literal text, not a
+    definition — but extraction registered it anyway, so the phantom
+    definition produced a graph edge, a false W001 for a dead target, and
+    orphan coverage (W002) from an ``index.md`` entry whose definition
+    sat directly under a prose line with no blank line between. A
+    definition may still directly follow a heading, a thematic break, a
+    setext heading, another definition, or a blank line, and one that is
+    a list item's or a fresh blockquote's first content starts a new
+    container, so it registers even under a paragraph — while the same
+    line inside the paragraph's own blockquote or list item, or as its
+    lazy continuation (``> Foo`` / ``[bar]: b.md``), does not. An
+    ordered list interrupting a paragraph must start at 1, so
+    ``Foo`` / ``2. [bar]: b.md`` stays paragraph text too.
+
+    One forward pass over the lines, classifying what each leaves open
+    (the masked text has code/HTML-block lines blanked, so they read as
+    the block boundaries they are); definition spans are skipped whole,
+    so a wrapped label/destination/title is never re-read as prose.
+    That keeps definition soup linear (QA H3 posture).
+    """
+    by_start = {match.start(): index for index, match in enumerate(matches)}
+    interrupts = [False] * len(matches)
+    para_depth: int | None = None  # blockquote depth of the open paragraph
+    para_in_list = False
+    skip_until = -1
+    offset = 0
+    for line in text.split("\n"):
+        start = offset
+        offset += len(line) + 1
+        if start < skip_until:
+            continue
+        index = by_start.get(start)
+        if index is not None:
+            match = matches[index]
+            label = _normalize_label(match.group(2))
+            prefix = match.group(1)
+            def_depth = prefix.count(">")
+            markers = prefix.replace(">", " ").split()
+            in_blockquote = def_depth > 0
+            if not label:
+                # ``[ ]: b.md`` is paragraph text, not a definition.
+                if para_depth is None:
+                    para_depth = def_depth
+                skip_until = match.end()
+                continue
+            if label.startswith("^"):
+                # Footnote definitions never register here; the line is
+                # block-like, so it does not leave a paragraph open for
+                # a definition after it.
+                para_depth = None
+                para_in_list = False
+                skip_until = match.end()
+                continue
+            if match.group(3) and not in_blockquote:
+                # Destination inside a blockquote starting on the next
+                # line: no definition at this level (see caller), and
+                # the label line itself is paragraph text; the quoted
+                # line is classified on its own next pass.
+                if para_depth is None:
+                    para_depth = def_depth
+                continue
+            if para_depth is not None:
+                if markers:
+                    last = markers[-1]
+                    ordered = last[0].isdigit()
+                    interrupts[index] = (
+                        ordered
+                        and int(last[:-1]) != 1
+                        and not para_in_list
+                        and def_depth <= para_depth
+                    )
+                elif def_depth > para_depth:
+                    interrupts[index] = False  # a fresh blockquote
+                else:
+                    interrupts[index] = True
+            if interrupts[index]:
+                # Literal paragraph text: the paragraph stays open, so
+                # a definition-shaped line right after it is literal
+                # too, and a later valid definition of the same label
+                # is the one that registers.
+                skip_until = match.end()
+            else:
+                para_depth = None
+                para_in_list = False
+                skip_until = match.end()
+                if match.group(5) and not in_blockquote:
+                    # The ``> "title"`` line is a blockquote, not the
+                    # title (see caller): let it classify on its own.
+                    newline = text.find("\n", match.end(4))
+                    if newline != -1:
+                        skip_until = newline
+            continue
+        depth, indent, content = _line_context(line)
+        if not content:
+            para_depth = None
+            para_in_list = False
+            continue
+        if indent <= 3 and (
+            _HEADING_LINE_RE.match(content)
+            or _THEMATIC_LINE_RE.match(content)
+            or (para_depth is not None and _SETEXT_LINE_RE.match(content))
+        ):
+            para_depth = None
+            para_in_list = False
+            continue
+        marker = _LIST_MARKER_RE.match(content) if indent < 4 else None
+        if marker is not None:
+            rest = content[marker.end() :]
+            if not rest.strip():
+                # An empty list item cannot interrupt a paragraph; with
+                # none open it leaves nothing open either.
+                continue
+            if _HEADING_LINE_RE.match(rest) or _THEMATIC_LINE_RE.match(rest):
+                para_depth = None
+                para_in_list = False
+            else:
+                para_depth = depth
+                para_in_list = True
+            continue
+        if para_depth is None or depth > para_depth:
+            para_depth = depth
+            para_in_list = False
+        # Same depth is the paragraph's next line; shallower is its
+        # lazy continuation — either way it stays open as it was.
+    return interrupts
+
+
 def _reference_definitions(
     text: str,
 ) -> tuple[dict[str, str], list[tuple[int, int]]]:
     """Definitions in *text* plus their spans (so usages never match inside
-    a definition line itself — an unused definition is not a link)."""
+    a definition line itself — an unused definition is not a link).
+
+    A definition-shaped line that interrupts an open paragraph is
+    literal text, not a definition (see :func:`_definition_interruptions`):
+    it registers nothing and gets no span, so a ``[label]`` inside it is
+    an ordinary shortcut usage if a real definition exists elsewhere.
+    """
     definitions: dict[str, str] = {}
     spans: list[tuple[int, int]] = []
-    for match in _REF_DEF_RE.finditer(text):
+    matches = list(_REF_DEF_RE.finditer(text))
+    interrupts = _definition_interruptions(text, matches)
+    for match, interrupting in zip(matches, interrupts, strict=True):
+        if interrupting:
+            continue
         label = _normalize_label(match.group(2))
         if not label or label.startswith("^"):
             continue
@@ -951,9 +1094,14 @@ def link_reference_definitions(body: str) -> dict[str, str]:
     """Map normalized reference labels to targets defined in *body*.
 
     The first definition of a label wins (CommonMark); later duplicates are
-    ignored. Footnote definitions (``[^label]: ...``) never count, and a
+    ignored. Footnote definitions (``[^label]: ...``) never count, a
     definition inside fenced, indented, or inline code, an HTML
-    comment, or an HTML block defines nothing. Bodies longer than 1 MiB are truncated before scanning
+    comment, or an HTML block defines nothing, and neither does a
+    definition-shaped line interrupting an open paragraph (``Foo`` /
+    ``[bar]: b.md`` is literal text) — though one directly after a
+    heading, thematic break, setext heading, another definition, or a
+    blank line, or as a fresh blockquote's/list item's first content,
+    registers as usual. Bodies longer than 1 MiB are truncated before scanning
     (QA H3).
     """
     text = _mask_escaped_punctuation(
@@ -1107,7 +1255,9 @@ def extract_link_targets_with_offsets(
     case- and whitespace-insensitive, the break folding to one space;
     the first definition wins; a definition inside a
     blockquote or list item (``> [label]: target``) registers
-    document-wide, destination/title continuation lines included; an
+    document-wide, destination/title continuation lines included, while
+    a definition-shaped line interrupting an open paragraph is literal
+    text and registers nothing; an
     unused definition or an undefined label is literal text, not a
     link; reference images and
     footnote definitions never count), and raw-HTML anchors

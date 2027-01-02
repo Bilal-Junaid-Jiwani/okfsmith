@@ -22,7 +22,7 @@ knowledge bundles: markdown files with YAML frontmatter, plus reserved
 
 ## Latest release
 
-**v0.45.12** — HTML blocks are not Markdown: link-shaped text inside a `<div>` layout block, a `<pre>` example, or a `<script>` string creates no graph edge, dead-link finding, or index coverage, while a raw-HTML anchor in the same block still counts and Markdown after the blank line resumes. Recent work: indented code blocks are not links, wrapped inline links and multi-line titles, and a quoted link title may contain `)`.
+**v0.45.13** — a reference definition cannot interrupt a paragraph: `Foo` / `[bar]: b.md` with no blank line between is literal text, so it creates no graph edge, dead-link finding, or index coverage, while a definition after a heading, another definition, or a blank line — or as a fresh blockquote's/list item's first content — registers as before. Recent work: HTML blocks are not Markdown, indented code blocks are not links, and wrapped inline links and multi-line titles.
 
 ## Facts that matter
 

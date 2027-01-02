@@ -66,7 +66,9 @@ the inner target. Reference labels may wrap across a line break
 in hard-wrapped documents (`[foo` / `bar]` matches a `[foo bar]:`
 definition), but never across a blank line. A definition inside a
 blockquote or list item (`> [guide]: guide.md`) registers document-wide,
-exactly as CommonMark renders it. Entity references in a destination
+exactly as CommonMark renders it — while a definition-shaped line
+interrupting an open paragraph (`Foo` / `[bar]: b.md`, no blank line
+between) is literal text and registers nothing. Entity references in a destination
 (`[a](b&amp;c.md)`) name the character they spell (`b&c.md`), in inline
 and reference-definition destinations alike. Whitespace with up to one
 line ending may surround an inline destination and title, so a

@@ -149,7 +149,7 @@
 </li>
 </ul>
 <h2 id="latest-release">Latest release</h2>
-<p><strong>v0.45.12</strong> — HTML blocks are not Markdown: link-shaped text inside a <code>&lt;div&gt;</code> layout block, a <code>&lt;pre&gt;</code> example, or a <code>&lt;script&gt;</code> string creates no graph edge, dead-link finding, or index coverage, while a raw-HTML anchor in the same block still counts and Markdown after the blank line resumes. Recent work: indented code blocks are not links, wrapped inline links and multi-line titles, and a quoted link title may contain <code>)</code>.</p>
+<p><strong>v0.45.13</strong> — a reference definition cannot interrupt a paragraph: <code>Foo</code> / <code>[bar]: b.md</code> with no blank line between is literal text, so it creates no graph edge, dead-link finding, or index coverage, while a definition after a heading, another definition, or a blank line — or as a fresh blockquote's/list item's first content — registers as before. Recent work: HTML blocks are not Markdown, indented code blocks are not links, and wrapped inline links and multi-line titles.</p>
 <h2 id="facts-that-matter">Facts that matter</h2>
 <ul>
 <li><strong>Spec</strong>: OKF v0.2 (<code>GoogleCloudPlatform/open-knowledge-format</code>), §11 conformance rules enforced by <code>validate</code>.

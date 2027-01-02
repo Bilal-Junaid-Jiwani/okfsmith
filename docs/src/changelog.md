@@ -4,6 +4,29 @@ eyebrow: Troubleshooting
 description: Release history for okfsmith — what changed in each version, what's coming next, and upgrade notes. Follows Keep a Changelog and Semantic Versioning.
 ---
 
+## [0.45.13] — 2027-01-02 {#v0-45-13}
+
+### Fixed {#v0-45-13-fixed}
+
+- **A reference definition cannot interrupt a paragraph.** CommonMark
+  renders `Foo` / `[bar]: b.md` as one paragraph of literal text, but
+  extraction registered the definition document-wide, so a phantom
+  definition produced a graph edge, a false W001 for a dead target, and
+  orphan coverage (W002) from an `index.md` entry whose definition sat
+  directly under a prose line with no blank line between. Definition
+  scanning now tracks what each line leaves open: a definition-shaped
+  line inside an open paragraph — including a blockquote's or list
+  item's own paragraph and its lazy continuation — is literal text and
+  registers nothing (a later valid definition of the same label is the
+  one that counts), while one directly after a heading, thematic
+  break, setext heading, another definition, or a blank line, or as a
+  fresh blockquote's/list item's first content, registers as before.
+  An ordered list interrupting a paragraph must start at 1
+  (`2. [bar]: b.md` stays paragraph text). Pinned by five tests in
+  `tests/test_links_fixes.py` (paragraph interruption, block
+  boundaries, container paragraphs, adversarial-input timing, graph
+  edges + orphan coverage + validator W001/W002).
+
 ## [0.45.12] — 2027-01-01 {#v0-45-12}
 
 ### Fixed {#v0-45-12-fixed}

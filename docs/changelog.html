@@ -99,6 +99,11 @@
       <details class="toc-mobile">
         <summary>On this page</summary>
         <ul class="toc-list">
+<li><a href="#v0-45-13">[0.45.13] — 2027-01-02</a>
+<ul class="toc-sub">
+<li><a href="#v0-45-13-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-45-12">[0.45.12] — 2027-01-01</a>
 <ul class="toc-sub">
 <li><a href="#v0-45-12-fixed">Fixed</a></li>
@@ -708,7 +713,13 @@
         </button>
       </div>
       <div class="prose">
-        <h2 id="v0-45-12">[0.45.12] — 2027-01-01</h2>
+        <h2 id="v0-45-13">[0.45.13] — 2027-01-02</h2>
+<h3 id="v0-45-13-fixed">Fixed</h3>
+<ul>
+<li><strong>A reference definition cannot interrupt a paragraph.</strong> CommonMark renders <code>Foo</code> / <code>[bar]: b.md</code> as one paragraph of literal text, but extraction registered the definition document-wide, so a phantom definition produced a graph edge, a false W001 for a dead target, and orphan coverage (W002) from an <code>index.md</code> entry whose definition sat directly under a prose line with no blank line between. Definition scanning now tracks what each line leaves open: a definition-shaped line inside an open paragraph — including a blockquote's or list item's own paragraph and its lazy continuation — is literal text and registers nothing (a later valid definition of the same label is the one that counts), while one directly after a heading, thematic break, setext heading, another definition, or a blank line, or as a fresh blockquote's/list item's first content, registers as before. An ordered list interrupting a paragraph must start at 1 (<code>2. [bar]: b.md</code> stays paragraph text). Pinned by five tests in <code>tests/test_links_fixes.py</code> (paragraph interruption, block boundaries, container paragraphs, adversarial-input timing, graph edges + orphan coverage + validator W001/W002).
+</li>
+</ul>
+<h2 id="v0-45-12">[0.45.12] — 2027-01-01</h2>
 <h3 id="v0-45-12-fixed">Fixed</h3>
 <ul>
 <li><strong>HTML blocks are not Markdown.</strong> CommonMark does not parse Markdown inside an HTML block, but masking knew only code and comments, so a link-shaped line in a <code>&lt;div&gt;</code> layout block, a <code>&lt;pre&gt;</code> example, or a <code>&lt;script&gt;</code> string extracted as a real link: a phantom graph edge, a false W001, orphan coverage (W002) from an <code>index.md</code> example inside a layout block, and a reference definition inside the block registered document-wide. Masking now tracks CommonMark's seven HTML-block forms per line — in a blockquote or as a list item's first content too: a lone complete tag may not interrupt a paragraph, the other forms may; script/style/textarea text, processing instructions, declarations, and CDATA sections render nothing and are blanked whole; a raw-HTML anchor inside a block still counts exactly as it renders (brackets in its href included), and Markdown after the blank line that ends the block — the <code>&lt;details&gt;</code> pattern — resumes. A blank line inside a fenced block, which the scan revisited forever, is now carried. Pinned by five tests in <code>tests/test_links_fixes.py</code> (block forms, raw forms, paragraph/container boundaries, adversarial-input timing, graph edges + orphan coverage + validator W001/W002).
@@ -1673,6 +1684,11 @@
     <aside class="toc" aria-label="On this page">
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
+<li><a href="#v0-45-13">[0.45.13] — 2027-01-02</a>
+<ul class="toc-sub">
+<li><a href="#v0-45-13-fixed">Fixed</a></li>
+</ul>
+</li>
 <li><a href="#v0-45-12">[0.45.12] — 2027-01-01</a>
 <ul class="toc-sub">
 <li><a href="#v0-45-12-fixed">Fixed</a></li>

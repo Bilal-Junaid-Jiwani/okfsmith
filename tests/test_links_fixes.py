@@ -1630,3 +1630,108 @@ def test_html_block_graph_orphans_and_validator(tmp_path: Path):
     assert ("W001", "a.md") not in codes
     assert ("W002", "b.md") in codes
     assert ("W002", "a.md") not in codes
+
+
+# ---------------------------------------------------------------------------
+# A reference definition cannot interrupt a paragraph (0.45.13)
+# ---------------------------------------------------------------------------
+
+
+def test_reference_definition_cannot_interrupt_paragraph():
+    # CommonMark: "Foo / [bar]: b.md" is one paragraph of literal text,
+    # not a definition -- but extraction registered it document-wide, so
+    # the phantom definition produced a graph edge, a false W001, and
+    # orphan coverage (W002) from an index.md entry whose definition sat
+    # directly under a prose line. The label stays literal, a second
+    # definition-shaped line right after it is literal too (the
+    # paragraph is still open), and a later definition of the same
+    # label after a blank line is the one that registers.
+    assert extract_link_targets("Foo\n[bar]: b.md\n\n[bar]\n") == []
+    assert extract_link_targets("Foo\nbar\n[baz]: b.md\n\n[baz]\n") == []
+    assert extract_link_targets("Foo\n[a]: a.md\n[b]: b.md\n\n[a] [b]\n") == []
+    assert extract_link_targets("Foo\n[foo\nbar]: b.md\n\n[foo bar]\n") == []
+    assert extract_link_targets("[a]: a.md\ntext\n[b]: b.md\n\n[a] [b]\n") == [
+        "a.md"
+    ]
+    assert extract_link_targets(
+        "Foo\n[x]: first.md\n\n[x]: second.md\n\n[x]\n"
+    ) == ["second.md"]
+
+
+def test_reference_definition_boundaries_still_count():
+    # A definition may directly follow a heading, a thematic break, a
+    # setext heading, another definition, or a blank line -- no blank
+    # line is required after a block element -- and one that is a fresh
+    # blockquote's or list item's first content starts a new container,
+    # so it registers even directly under a paragraph.
+    assert extract_link_targets("# Heading\n[bar]: b.md\n\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("---\n[bar]: b.md\n\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("Foo\n---\n[bar]: b.md\n\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("Foo\n===\n[bar]: b.md\n\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("[a]: a.md\n[b]: b.md\n\n[a] [b]\n") == [
+        "a.md",
+        "b.md",
+    ]
+    assert extract_link_targets("Foo\n\n[bar]: b.md\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("Foo\n> [bar]: b.md\n\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("Foo\n- [bar]: b.md\n\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("Foo\n1. [bar]: b.md\n\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("> # H\n> [bar]: b.md\n\n[bar]\n") == ["b.md"]
+    assert extract_link_targets("- Foo\n\n  [bar]: b.md\n\n[bar]\n") == ["b.md"]
+
+
+def test_reference_definition_container_paragraphs():
+    # The same rule inside containers: a definition-shaped line in a
+    # blockquote's or list item's own paragraph -- or as that
+    # paragraph's lazy continuation, marker omitted -- is literal text.
+    # An ordered list interrupting a paragraph must start at 1, and an
+    # empty list item cannot interrupt one at all.
+    assert extract_link_targets("> quoted\n> [bar]: b.md\n\n[bar]\n") == []
+    assert extract_link_targets("> quoted\n[bar]: b.md\n\n[bar]\n") == []
+    assert extract_link_targets("- item text\n  [bar]: b.md\n\n[bar]\n") == []
+    assert extract_link_targets("- item text\n[bar]: b.md\n\n[bar]\n") == []
+    assert extract_link_targets("Foo\n2. [bar]: b.md\n\n[bar]\n") == []
+    assert extract_link_targets("Foo\n* \n[bar]: b.md\n\n[bar]\n") == []
+
+
+def test_reference_definition_paragraph_soup_stays_fast():
+    for body in (
+        "Foo\n[x]: y.md\n" * 5000,
+        "[x]: y.md\n" * 10000,
+        "> quoted\n> [x]: y.md\n" * 5000,
+        "word " * 20000 + "\n[x]: y.md\n\n[x]\n",
+    ):
+        start = time.perf_counter()
+        extract_link_targets(body)
+        assert time.perf_counter() - start < 2.0
+
+
+def test_reference_definition_paragraph_graph_orphans_and_validator(
+    tmp_path: Path,
+):
+    from okfsmith.validate import check
+
+    bundle = _make_bundle(
+        tmp_path,
+        {
+            # The bee definition sits directly under a prose line, so
+            # it is literal text and the entry confers no coverage for
+            # b; the a entry is defined after a blank line and covers a.
+            "index.md": (
+                "# I\n\n* [A][a]\n\nIntro text\n[bee entry]: b.md\n\n"
+                "* [bee entry]\n\n[a]: a.md\n"
+            ),
+            "a.md": _FM + "See [gone].\n[gone]: gone.md\n\nSee [B](b.md).\n",
+            "b.md": _FM + "body\n",
+            "c.md": _FM + "body\n",
+        },
+    )
+    graph = build_graph(bundle)
+    assert graph["edges"] == [{"from": "a", "to": "b"}]
+    assert graph["dead_links"] == []
+    assert orphans(bundle) == ["b", "c"]
+    report = check(str(_root_of(bundle)))
+    codes = {(f.code, f.file) for f in report.warnings}
+    assert ("W001", "a.md") not in codes
+    assert ("W002", "b.md") in codes
+    assert ("W002", "a.md") not in codes
